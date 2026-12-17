@@ -1,0 +1,290 @@
+import { z } from "zod";
+
+const objectIdRegex = /^[a-fA-F0-9]{24}$/;
+const stripeSessionIdRegex = /^cs_(test|live)_[a-zA-Z0-9]+$/;
+
+export const objectIdSchema = z
+  .string()
+  .regex(objectIdRegex, "Must be a valid MongoDB ObjectId");
+
+const safeHttpUrlSchema = z
+  .string()
+  .trim()
+  .max(500, "URL must be at most 500 characters")
+  .refine((val) => {
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Must be a valid http or https URL");
+
+const parseStringArrayInput = (val: unknown): unknown => {
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return trimmed
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+const previewImagesArraySchema = z.preprocess(
+  parseStringArrayInput,
+  z
+    .array(safeHttpUrlSchema)
+    .max(10, "A maximum of 10 preview images is allowed")
+);
+
+const tagsArraySchema = z.preprocess(
+  parseStringArrayInput,
+  z
+    .array(z.string().trim().min(1).max(40))
+    .max(15, "A maximum of 15 tags is allowed")
+);
+
+const MAX_PRODUCT_PRICE = 100_000;
+
+export const idParamSchema = z.object({
+  id: objectIdSchema,
+});
+
+export const orderIdParamSchema = z.object({
+  orderId: objectIdSchema,
+});
+
+export const orderDownloadParamSchema = z.object({
+  orderId: objectIdSchema,
+  productId: objectIdSchema,
+});
+
+export const userIdParamSchema = z.object({
+  userId: objectIdSchema,
+});
+
+export const paginationQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(10),
+});
+
+export const exploreProductsQuerySchema = z
+  .object({
+    q: z.string().trim().max(120).optional(),
+    category: z.string().trim().max(80).optional(),
+    minPrice: z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional(),
+    maxPrice: z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional(),
+    minRating: z.coerce.number().finite().min(0).max(5).optional(),
+    fileType: z.string().trim().max(20).optional(),
+    sort: z
+      .enum(["price_asc", "price_desc", "newest", "best_selling"])
+      .default("newest"),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(48).default(12),
+  })
+  .refine(
+    (data) =>
+      data.minPrice === undefined ||
+      data.maxPrice === undefined ||
+      data.minPrice <= data.maxPrice,
+    {
+      message: "minPrice cannot be greater than maxPrice",
+      path: ["minPrice"],
+    }
+  );
+
+export const sellerProductsQuerySchema = paginationQuerySchema.extend({
+  status: z.enum(["pending", "approved", "rejected", "archived"]).optional(),
+});
+
+export const sellerReviewsQuerySchema = z.object({
+  productId: objectIdSchema.optional(),
+  rating: z.coerce.number().int().min(1).max(5).optional(),
+});
+
+export const adminUsersQuerySchema = paginationQuerySchema.extend({
+  search: z.string().trim().max(100).optional(),
+  role: z.enum(["buyer", "seller", "admin"]).optional(),
+  accountStatus: z.enum(["active", "blocked"]).optional(),
+});
+
+export const adminSellerApplicationsQuerySchema = z.object({
+  status: z.enum(["pending", "approved", "rejected"]).optional(),
+});
+
+export const adminSellerVerificationsQuerySchema = z.object({
+  status: z.enum(["pending", "verified", "rejected"]).optional(),
+});
+
+export const adminProductsQuerySchema = paginationQuerySchema.extend({
+  status: z.enum(["pending", "approved", "rejected", "archived"]).optional(),
+  search: z.string().trim().max(120).optional(),
+});
+
+export const adminOrdersQuerySchema = paginationQuerySchema.extend({
+  search: z.string().trim().max(120).optional(),
+  orderStatus: z.enum(["pending", "completed", "cancelled"]).optional(),
+  paymentStatus: z.enum(["pending", "paid", "failed", "cancelled"]).optional(),
+});
+
+export const adminPaymentsQuerySchema = paginationQuerySchema.extend({
+  search: z.string().trim().max(120).optional(),
+  status: z.enum(["pending", "paid", "failed", "cancelled"]).optional(),
+});
+
+export const updateProfileBodySchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    image: safeHttpUrlSchema.optional().or(z.literal("")),
+    phone: z.string().trim().max(30).optional(),
+    bio: z.string().trim().max(600).optional(),
+  })
+  .strict();
+
+export const sellerApplicationBodySchema = z.object({
+  storeName: z.string().trim().min(2).max(100),
+  storeDescription: z.string().trim().min(10).max(1000),
+  portfolioUrl: safeHttpUrlSchema.optional().or(z.literal("")),
+});
+
+export const sellerVerificationBodySchema = z.object({
+  documentUrl: safeHttpUrlSchema,
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const checkoutBodySchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: objectIdSchema,
+      })
+    )
+    .min(1, "At least one product is required for checkout")
+    .max(20),
+});
+
+export const verifyPaymentBodySchema = z.object({
+  sessionId: z
+    .string()
+    .trim()
+    .regex(stripeSessionIdRegex, "Invalid Stripe Checkout Session ID format"),
+});
+
+export const createReviewBodySchema = z.object({
+  productId: objectIdSchema,
+  rating: z.coerce.number().int().min(1).max(5),
+  comment: z.string().trim().min(5).max(1500),
+});
+
+export const updateReviewBodySchema = z
+  .object({
+    rating: z.coerce.number().int().min(1).max(5).optional(),
+    comment: z.string().trim().min(5).max(1500).optional(),
+  })
+  .refine(
+    (data) => data.rating !== undefined || data.comment !== undefined,
+    "At least one of rating or comment must be provided"
+  );
+
+export const aiRecommendationBodySchema = z.object({
+  query: z.string().trim().min(2).max(300),
+});
+
+// fileStorageKey is intentionally excluded from client schemas (always generated server-side by multer)
+export const createProductBodySchema = z.object({
+  name: z.string().trim().min(3).max(150),
+  categoryId: objectIdSchema,
+  shortDescription: z.string().trim().min(10).max(300),
+  fullDescription: z.string().trim().min(20).max(8000),
+  thumbnail: safeHttpUrlSchema,
+  previewImages: previewImagesArraySchema.default([]),
+  fileType: z.string().trim().min(1).max(20).optional(),
+  fileSize: z.string().trim().min(1).max(40).optional(),
+  regularPrice: z.coerce
+    .number()
+    .finite()
+    .positive("Regular price must be positive")
+    .max(MAX_PRODUCT_PRICE, `Price cannot exceed ${MAX_PRODUCT_PRICE}`),
+  discountPrice: z.preprocess(
+    (val) => (val === "" || val === undefined || val === null ? undefined : val),
+    z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional()
+  ),
+  tags: tagsArraySchema.default([]),
+});
+
+export const updateProductBodySchema = z.object({
+  name: z.string().trim().min(3).max(150).optional(),
+  categoryId: objectIdSchema.optional(),
+  shortDescription: z.string().trim().min(10).max(300).optional(),
+  fullDescription: z.string().trim().min(20).max(8000).optional(),
+  thumbnail: safeHttpUrlSchema.optional(),
+  previewImages: previewImagesArraySchema.optional(),
+  fileType: z.string().trim().min(1).max(20).optional(),
+  fileSize: z.string().trim().min(1).max(40).optional(),
+  regularPrice: z.coerce
+    .number()
+    .finite()
+    .positive()
+    .max(MAX_PRODUCT_PRICE)
+    .optional(),
+  discountPrice: z.preprocess(
+    (val) => (val === "" ? null : val),
+    z
+      .union([z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE), z.null()])
+      .optional()
+  ),
+  tags: tagsArraySchema.optional(),
+});
+
+export const adminChangeRoleBodySchema = z.object({
+  role: z.enum(["buyer", "seller", "admin"]),
+});
+
+export const adminChangeStatusBodySchema = z.object({
+  accountStatus: z.enum(["active", "blocked"]),
+});
+
+export const adminReviewApplicationBodySchema = z.object({
+  decision: z.enum(["approved", "rejected"]),
+  rejectionReason: z.string().trim().max(500).optional(),
+});
+
+export const adminReviewVerificationBodySchema = z.object({
+  decision: z.enum(["verified", "rejected"]),
+  rejectionReason: z.string().trim().max(500).optional(),
+});
+
+export const adminProductStatusBodySchema = z.object({
+  status: z.enum(["approved", "rejected", "archived"]),
+  rejectionReason: z.string().trim().max(500).optional(),
+});
+
+export const adminCategoryBodySchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  description: z.string().trim().max(300).optional(),
+});
+
+export const adminUpdateCategoryBodySchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  description: z.string().trim().max(300).optional(),
+  isActive: z.boolean().optional(),
+});
+
+export const adminRemoveReviewBodySchema = z.object({
+  moderationReason: z
+    .string()
+    .trim()
+    .min(5, "Moderation reason must be at least 5 characters")
+    .max(500),
+});
