@@ -1,0 +1,266 @@
+import fs from "node:fs";
+import { AppError } from "../../middleware/error.middleware.js";
+import {
+  OrderModel,
+  ProductModel,
+  ReviewModel,
+  UserModel,
+} from "../../models/index.js";
+import type { PaginationMeta } from "../../types/index.js";
+import {
+  buildPaginationMeta,
+  getBlockedSellerIds,
+  resolvePrivateFilePath,
+  SAFE_USER_FIELDS,
+  toObjectId,
+} from "../helper.js";
+
+export async function getAuthenticatedUserProfile(userId: string) {
+  const user = await UserModel.findById(toObjectId(userId, "userId"))
+    .select(SAFE_USER_FIELDS)
+    .lean();
+
+  if (!user) {
+    throw new AppError(404, "User profile not found");
+  }
+
+  return user;
+}
+
+export async function getBuyerOverview(buyerId: string) {
+  const buyerObjectId = toObjectId(buyerId, "buyerId");
+
+  const [orderSummary, totalReviews, recentPurchases, recentDownloads] =
+    await Promise.all([
+      OrderModel.aggregate<{
+        _id: null;
+        totalPurchases: number;
+        totalSpent: number;
+        downloadableProducts: number;
+      }>([
+        { $match: { buyerId: buyerObjectId, paymentStatus: "paid" } },
+        {
+          $group: {
+            _id: null,
+            totalPurchases: { $sum: 1 },
+            totalSpent: { $sum: "$totalAmount" },
+            downloadableProducts: { $sum: { $size: "$items" } },
+          },
+        },
+      ]),
+      ReviewModel.countDocuments({
+        buyerId: buyerObjectId,
+        isRemoved: false,
+      }),
+      OrderModel.find({ buyerId: buyerObjectId })
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .select(
+          "orderNumber items.productId items.productName items.thumbnail items.effectivePrice items.quantity totalAmount paymentStatus orderStatus createdAt"
+        )
+        .lean(),
+      OrderModel.aggregate([
+        { $match: { buyerId: buyerObjectId, paymentStatus: "paid" } },
+        { $unwind: "$items" },
+        { $match: { "items.lastDownloadedAt": { $ne: null } } },
+        { $sort: { "items.lastDownloadedAt": -1 } },
+        { $limit: 5 },
+        {
+          $project: {
+            orderId: "$_id",
+            orderNumber: 1,
+            productId: "$items.productId",
+            productName: "$items.productName",
+            thumbnail: "$items.thumbnail",
+            lastDownloadedAt: "$items.lastDownloadedAt",
+          },
+        },
+      ]),
+    ]);
+
+  const stats = orderSummary[0];
+
+  return {
+    stats: {
+      totalPurchases: stats?.totalPurchases ?? 0,
+      totalSpent: Math.round((stats?.totalSpent ?? 0) * 100) / 100,
+      downloadableProducts: stats?.downloadableProducts ?? 0,
+      totalReviews,
+    },
+    recentPurchases,
+    recentDownloads,
+  };
+}
+
+export async function getBuyerOrders(
+  buyerId: string,
+  page: number,
+  limit: number
+): Promise<{ items: unknown[]; meta: PaginationMeta }> {
+  const buyerObjectId = toObjectId(buyerId, "buyerId");
+  const skip = (page - 1) * limit;
+
+  const [items, totalCount] = await Promise.all([
+    OrderModel.find({ buyerId: buyerObjectId })
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .select("-items.commission -items.netEarnings -stripeSessionId -__v")
+      .lean(),
+    OrderModel.countDocuments({ buyerId: buyerObjectId }),
+  ]);
+
+  return {
+    items,
+    meta: buildPaginationMeta(totalCount, page, limit),
+  };
+}
+
+export async function getBuyerOrderById(buyerId: string, orderId: string) {
+  const order = await OrderModel.findOne({
+    _id: toObjectId(orderId, "orderId"),
+    buyerId: toObjectId(buyerId, "buyerId"),
+  })
+    .select("-items.commission -items.netEarnings -stripeSessionId -__v")
+    .lean();
+
+  if (!order) {
+    throw new AppError(404, "Order not found");
+  }
+
+  return order;
+}
+
+export async function prepareAuthorizedDownload(
+  buyerId: string,
+  orderId: string,
+  productId: string
+): Promise<{ absolutePath: string; downloadName: string }> {
+  const buyerObjectId = toObjectId(buyerId, "buyerId");
+  const orderObjectId = toObjectId(orderId, "orderId");
+  const productObjectId = toObjectId(productId, "productId");
+
+  const order = await OrderModel.findOne({
+    _id: orderObjectId,
+    buyerId: buyerObjectId,
+    paymentStatus: "paid",
+    "items.productId": productObjectId,
+  });
+
+  if (!order) {
+    throw new AppError(
+      403,
+      "Download access denied. You must own a verified paid order for this product."
+    );
+  }
+
+  const product = await ProductModel.findById(productObjectId)
+    .select("+fileStorageKey name fileType")
+    .lean();
+
+  if (!product || !product.fileStorageKey) {
+    throw new AppError(404, "Digital asset file is unavailable");
+  }
+
+  const absolutePath = resolvePrivateFilePath(product.fileStorageKey);
+  if (!fs.existsSync(absolutePath)) {
+    throw new AppError(404, "Stored digital file could not be located");
+  }
+
+  await OrderModel.updateOne(
+    { _id: orderObjectId, "items.productId": productObjectId },
+    { $set: { "items.$.lastDownloadedAt": new Date() } }
+  );
+
+  const sanitizedBase = product.name
+    .replace(/[^a-zA-Z0-9-_ ]/g, "")
+    .trim()
+    .replace(/\s+/g, "-");
+  const ext = product.fileStorageKey.includes(".")
+    ? `.${product.fileStorageKey.split(".").pop()}`
+    : "";
+
+  return {
+    absolutePath,
+    downloadName: `${sanitizedBase || "pixelmart-asset"}${ext}`,
+  };
+}
+
+export async function getBuyerReviewsAndEligibleProducts(buyerId: string) {
+  const buyerObjectId = toObjectId(buyerId, "buyerId");
+
+  const [reviews, paidOrders] = await Promise.all([
+    ReviewModel.find({ buyerId: buyerObjectId, isRemoved: false })
+      .sort({ createdAt: -1 })
+      .populate("productId", "name slug thumbnail")
+      .lean(),
+    OrderModel.find({ buyerId: buyerObjectId, paymentStatus: "paid" })
+      .select("items.productId items.productName items.thumbnail")
+      .lean(),
+  ]);
+
+  const reviewedIds = new Set<string>(
+    reviews.map((rev) => {
+      const ref: unknown = rev.productId;
+      if (
+        typeof ref === "object" &&
+        ref !== null &&
+        "_id" in ref &&
+        (ref as { _id?: { toString(): string } })._id
+      ) {
+        return (ref as { _id: { toString(): string } })._id.toString();
+      }
+      return String(ref);
+    })
+  );
+
+  const eligibleMap = new Map<
+    string,
+    { productId: string; productName: string; thumbnail: string }
+  >();
+
+  for (const order of paidOrders) {
+    for (const item of order.items) {
+      const pid = item.productId.toString();
+      if (!reviewedIds.has(pid) && !eligibleMap.has(pid)) {
+        eligibleMap.set(pid, {
+          productId: pid,
+          productName: item.productName,
+          thumbnail: item.thumbnail,
+        });
+      }
+    }
+  }
+
+  return {
+    reviews,
+    eligibleProducts: Array.from(eligibleMap.values()),
+  };
+}
+
+export async function getBuyerWishlist(buyerId: string) {
+  const blockedSellerIds = await getBlockedSellerIds();
+  const user = await UserModel.findById(toObjectId(buyerId, "buyerId"))
+    .select("wishlist")
+    .populate({
+      path: "wishlist",
+      match: {
+        status: "approved",
+        ...(blockedSellerIds.length > 0
+          ? { sellerId: { $nin: blockedSellerIds } }
+          : {}),
+      },
+      select: "-fileStorageKey -rejectionReason -__v",
+      populate: [
+        { path: "categoryId", select: "name slug" },
+        { path: "sellerId", select: "name image sellerApplication.storeName" },
+      ],
+    })
+    .lean();
+
+  if (!user) {
+    throw new AppError(404, "User not found");
+  }
+
+  return user.wishlist;
+}
