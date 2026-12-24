@@ -11,6 +11,7 @@ import {
   getFeaturedCreators,
   getFeaturedProducts,
   getFeaturedReviews,
+  getProductSearchSuggestions,
   getPublicCreatorProfile,
   getPublicProductById,
   getRecentProducts,
@@ -18,7 +19,11 @@ import {
   listActiveCategories,
 } from "../../services/index.js";
 import type { ProductFilterQuery } from "../../types/index.js";
-import { exploreProductsQuerySchema, idParamSchema } from "../schemas.js";
+import {
+  exploreProductsQuerySchema,
+  idParamSchema,
+  searchSuggestionsQuerySchema,
+} from "../schemas.js";
 
 const router = Router();
 
@@ -71,6 +76,28 @@ router.get("/products/recent", async (_req, res) => {
   const products = await getRecentProducts(6);
   res.json({ success: true, data: products });
 });
+
+router.get(
+  "/products/suggestions",
+  validateRequest({ query: searchSuggestionsQuerySchema }),
+  async (_req, res) => {
+    const { q, limit } = res.locals.validatedQuery as {
+      q: string;
+      limit: number;
+    };
+    const { items, totalCount } = await getProductSearchSuggestions(q, limit);
+    res.json({
+      success: true,
+      data: items,
+      meta: {
+        totalCount,
+        currentPage: 1,
+        totalPages: 1,
+        pageSize: limit,
+      },
+    });
+  }
+);
 
 router.get(
   "/products/:id",

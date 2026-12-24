@@ -49,7 +49,7 @@ export interface UpdateProfileInput {
 export interface SellerApplicationInput {
   storeName: string;
   storeDescription: string;
-  portfolioUrl?: string;
+  portfolioUrl: string;
 }
 
 export interface SellerVerificationInput {

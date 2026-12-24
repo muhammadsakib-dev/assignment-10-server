@@ -104,9 +104,7 @@ export async function updateSellerProduct(
   ) {
     try {
       const oldPath = resolvePrivateFilePath(previousFileKey);
-      if (fs.existsSync(oldPath)) {
-        await fs.promises.unlink(oldPath);
-      }
+      await fs.promises.unlink(oldPath);
     } catch {
       // Non-fatal cleanup miss for superseded local file
     }

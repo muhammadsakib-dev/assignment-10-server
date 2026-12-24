@@ -79,6 +79,11 @@ export const paginationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(10),
 });
 
+export const searchSuggestionsQuerySchema = z.object({
+  q: z.string().trim().min(1).max(120),
+  limit: z.coerce.number().int().min(1).max(10).default(5),
+});
+
 export const exploreProductsQuerySchema = z
   .object({
     q: z.string().trim().max(120).optional(),
@@ -155,7 +160,7 @@ export const updateProfileBodySchema = z
 export const sellerApplicationBodySchema = z.object({
   storeName: z.string().trim().min(2).max(100),
   storeDescription: z.string().trim().min(10).max(1000),
-  portfolioUrl: safeHttpUrlSchema.optional().or(z.literal("")),
+  portfolioUrl: safeHttpUrlSchema,
 });
 
 export const sellerVerificationBodySchema = z.object({
@@ -197,8 +202,14 @@ export const updateReviewBodySchema = z
     "At least one of rating or comment must be provided"
   );
 
+export const aiChatHistoryItemSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().trim().min(1).max(600),
+});
+
 export const aiRecommendationBodySchema = z.object({
   query: z.string().trim().min(2).max(300),
+  history: z.array(aiChatHistoryItemSchema).max(6).optional(),
 });
 
 // fileStorageKey is intentionally excluded from client schemas (always generated server-side by multer)

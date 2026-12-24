@@ -101,8 +101,12 @@ async function assertNotLastActiveAdmin(targetUserId: string): Promise<void> {
 
 export async function adminChangeUserRole(
   targetUserId: string,
-  newRole: UserRole
+  newRole: UserRole,
+  actorAdminId?: string
 ) {
+  if (actorAdminId && actorAdminId === targetUserId) {
+    throw new AppError(400, "Administrators cannot change their own role");
+  }
   if (newRole !== "admin") {
     await assertNotLastActiveAdmin(targetUserId);
   }
@@ -125,8 +129,15 @@ export async function adminChangeUserRole(
 
 export async function adminChangeUserStatus(
   targetUserId: string,
-  newStatus: AccountStatus
+  newStatus: AccountStatus,
+  actorAdminId?: string
 ) {
+  if (actorAdminId && actorAdminId === targetUserId) {
+    throw new AppError(
+      400,
+      "Administrators cannot change their own account status"
+    );
+  }
   if (newStatus === "blocked") {
     await assertNotLastActiveAdmin(targetUserId);
   }

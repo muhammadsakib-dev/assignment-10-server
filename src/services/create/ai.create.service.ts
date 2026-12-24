@@ -6,6 +6,28 @@ import { AppError } from "../../middleware/error.middleware.js";
 import { ProductModel } from "../../models/index.js";
 import { getBlockedSellerIds } from "../helper.js";
 
+export interface AiChatHistoryItem {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface CompactCatalogItem {
+  productId: string;
+  name: string;
+  category: string;
+  shortDescription: string;
+  tags: string[];
+  fileType: string;
+  price: number;
+  rating: number;
+  totalSales: number;
+}
+
+export interface HydratedAiRecommendation<TProduct = unknown> {
+  product: TProduct;
+  reason: string;
+}
+
 const aiResponseSchema = z.object({
   summary: z.string().trim().max(500),
   recommendations: z
@@ -28,7 +50,7 @@ const SYSTEM_INSTRUCTION = [
 
 let genAiClient: GoogleGenAI | null = null;
 
-function getGenAiClient(): GoogleGenAI {
+export function getGenAiClient(): GoogleGenAI {
   if (!isGeminiConfigured) {
     throw new AppError(
       503,
@@ -53,7 +75,7 @@ function extractCategoryName(categoryRef: unknown): string {
   return "Digital Asset";
 }
 
-export async function generateAiProductRecommendations(query: string) {
+export async function loadApprovedCatalogForAi() {
   const blockedSellerIds = await getBlockedSellerIds();
   const catalog = await ProductModel.find({
     status: "approved",
@@ -68,16 +90,7 @@ export async function generateAiProductRecommendations(query: string) {
     .populate("sellerId", "name image sellerApplication.storeName")
     .lean();
 
-  if (catalog.length === 0) {
-    return {
-      query,
-      summary:
-        "No approved digital products are currently available in PixelMart.",
-      recommendations: [],
-    };
-  }
-
-  const compactCatalog = catalog.map((item) => ({
+  const compactCatalog: CompactCatalogItem[] = catalog.map((item) => ({
     productId: item._id.toString(),
     name: item.name,
     category: extractCategoryName(item.categoryId),
@@ -93,6 +106,106 @@ export async function generateAiProductRecommendations(query: string) {
     totalSales: item.totalSales,
   }));
 
+  const productById = new Map(
+    catalog.map((item) => [item._id.toString(), item])
+  );
+
+  return { catalog, compactCatalog, productById };
+}
+
+export function hydrateAiRecommendations<TProduct>(
+  items: Array<{ productId: string; reason: string }>,
+  productById: Map<string, TProduct>
+): HydratedAiRecommendation<TProduct>[] {
+  const seen = new Set<string>();
+  const hydrated: HydratedAiRecommendation<TProduct>[] = [];
+
+  for (const rec of items) {
+    if (seen.has(rec.productId)) continue;
+    const product = productById.get(rec.productId);
+    if (!product) continue;
+    seen.add(rec.productId);
+    hydrated.push({ product, reason: rec.reason });
+    if (hydrated.length >= 4) break;
+  }
+
+  return hydrated;
+}
+
+export function findFallbackCatalogMatches<TProduct>(
+  query: string,
+  compactCatalog: CompactCatalogItem[],
+  productById: Map<string, TProduct>
+): HydratedAiRecommendation<TProduct>[] {
+  const tokens = Array.from(
+    new Set(
+      query
+        .toLowerCase()
+        .split(/[\s,.;:/!?-]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2)
+    )
+  );
+
+  if (tokens.length === 0) return [];
+
+  const scored = compactCatalog
+    .map((item) => {
+      const haystack = [
+        item.name,
+        item.category,
+        item.shortDescription,
+        item.fileType,
+        ...item.tags,
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      let score = 0;
+      for (const token of tokens) {
+        if (item.name.toLowerCase().includes(token)) {
+          score += 3;
+        } else if (haystack.includes(token)) {
+          score += 1;
+        }
+      }
+      return { item, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+
+  return hydrateAiRecommendations(
+    scored.map(({ item }) => ({
+      productId: item.productId,
+      reason: `Matches your search in ${item.category} (${item.fileType}).`,
+    })),
+    productById
+  );
+}
+
+function stripJsonCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("```")) return trimmed;
+  return trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+}
+
+export async function generateAiProductRecommendations(query: string) {
+  const { catalog, compactCatalog, productById } =
+    await loadApprovedCatalogForAi();
+
+  if (catalog.length === 0) {
+    return {
+      query,
+      summary:
+        "No approved digital products are currently available in PixelMart.",
+      recommendations: [],
+    };
+  }
+
   const userInput = JSON.stringify({
     userSearchQuery: query,
     catalog: compactCatalog,
@@ -102,7 +215,7 @@ export async function generateAiProductRecommendations(query: string) {
 
   try {
     const interaction = await ai.interactions.create({
-      model: "gemini-3.5-flash-lite",
+      model: env.AI_MODEL,
       system_instruction: SYSTEM_INSTRUCTION,
       input: userInput,
       store: false,
@@ -142,27 +255,16 @@ export async function generateAiProductRecommendations(query: string) {
       );
     }
 
-    const parsedJson: unknown = JSON.parse(rawText);
+    const parsedJson: unknown = JSON.parse(stripJsonCodeFences(rawText));
     const validated = aiResponseSchema.safeParse(parsedJson);
     if (!validated.success) {
       throw new AppError(502, "AI service returned an unexpected format");
     }
 
-    const productById = new Map(
-      catalog.map((item) => [item._id.toString(), item])
+    const hydrated = hydrateAiRecommendations(
+      validated.data.recommendations,
+      productById
     );
-
-    const hydrated = validated.data.recommendations
-      .map((rec) => {
-        const product = productById.get(rec.productId);
-        if (!product) return null;
-        return {
-          product,
-          reason: rec.reason,
-        };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-      .slice(0, 4);
 
     return {
       query,
@@ -173,7 +275,10 @@ export async function generateAiProductRecommendations(query: string) {
     if (err instanceof AppError) {
       throw err;
     }
-    logger.error({ err }, "Gemini AI recommendation call failed");
+    logger.error(
+      { err, model: env.AI_MODEL },
+      "Gemini AI recommendation call failed"
+    );
     throw new AppError(
       503,
       "AI recommendation service is temporarily unavailable. Please try again shortly."

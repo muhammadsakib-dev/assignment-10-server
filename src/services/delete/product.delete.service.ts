@@ -40,9 +40,7 @@ async function safelyRemoveOrArchiveProduct(
   if (fileKey) {
     try {
       const filePath = resolvePrivateFilePath(fileKey);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
+      await fs.promises.unlink(filePath);
     } catch {
       // Non-fatal cleanup miss for missing local artifact
     }

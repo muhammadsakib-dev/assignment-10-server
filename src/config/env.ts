@@ -48,6 +48,11 @@ const envSchema = z.object({
     z.string().url().default("http://localhost:3000/payment/cancelled")
   ),
   GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().default("")),
+  AI_MODEL: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().min(1).default("gemma-4-26b-a4b-it")
+  ),
+  UPLOAD_STORAGE_DIR: z.preprocess(emptyToUndefined, z.string().optional()),
   SEED_ADMIN_EMAIL: z.preprocess(
     emptyToUndefined,
     z.string().email().optional()

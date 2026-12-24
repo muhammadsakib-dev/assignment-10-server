@@ -163,7 +163,9 @@ export async function prepareAuthorizedDownload(
   }
 
   const absolutePath = resolvePrivateFilePath(product.fileStorageKey);
-  if (!fs.existsSync(absolutePath)) {
+  try {
+    await fs.promises.access(absolutePath, fs.constants.R_OK);
+  } catch {
     throw new AppError(404, "Stored digital file could not be located");
   }
 

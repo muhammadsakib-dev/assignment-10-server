@@ -4,7 +4,6 @@ import {
   CategoryModel,
   ProductModel,
   ReviewModel,
-  UserModel,
 } from "../../models/index.js";
 import type {
   IProduct,
@@ -18,8 +17,108 @@ import {
   toObjectId,
 } from "../helper.js";
 
+async function findApprovedProductList(
+  sort: Record<string, 1 | -1>,
+  limit: number
+) {
+  const blockedSellerIds = await getBlockedSellerIds();
+  return ProductModel.find({
+    status: "approved",
+    ...(blockedSellerIds.length > 0
+      ? { sellerId: { $nin: blockedSellerIds } }
+      : {}),
+  })
+    .select("-rejectionReason -__v")
+    .sort(sort)
+    .limit(limit)
+    .populate("categoryId", "name slug")
+    .populate(
+      "sellerId",
+      "name image sellerApplication.storeName sellerVerification.status"
+    )
+    .lean();
+}
+
 export async function listActiveCategories() {
-  return CategoryModel.find({ isActive: true }).sort({ name: 1 }).lean();
+  const blockedSellerIds = await getBlockedSellerIds();
+  return CategoryModel.aggregate([
+    { $match: { isActive: true } },
+    {
+      $lookup: {
+        from: "products",
+        let: { catId: "$_id" },
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$categoryId", "$$catId"] },
+              status: "approved",
+              ...(blockedSellerIds.length > 0
+                ? { sellerId: { $nin: blockedSellerIds } }
+                : {}),
+            },
+          },
+          { $count: "count" },
+        ],
+        as: "productStats",
+      },
+    },
+    {
+      $addFields: {
+        productCount: {
+          $ifNull: [{ $arrayElemAt: ["$productStats.count", 0] }, 0],
+        },
+      },
+    },
+    { $project: { productStats: 0, __v: 0 } },
+    { $sort: { productCount: -1, name: 1 } },
+  ]);
+}
+
+export async function getProductSearchSuggestions(q: string, limit = 5) {
+  const trimmed = q.trim();
+  if (!trimmed) {
+    return { items: [], totalCount: 0 };
+  }
+
+  const blockedSellerIds = await getBlockedSellerIds();
+  const safePattern = new RegExp(escapeRegex(trimmed), "i");
+  const matchFilter: QueryFilter<IProduct> = {
+    status: "approved",
+    ...(blockedSellerIds.length > 0
+      ? { sellerId: { $nin: blockedSellerIds } }
+      : {}),
+    $or: [{ name: safePattern }, { tags: safePattern }],
+  };
+
+  const candidateLimit = Math.min(Math.max(limit * 3, 12), 30);
+  const [candidates, totalCount] = await Promise.all([
+    ProductModel.find(matchFilter)
+      .select(
+        "_id name slug thumbnail categoryId regularPrice discountPrice fileType totalSales"
+      )
+      .sort({ totalSales: -1, averageRating: -1 })
+      .limit(candidateLimit)
+      .populate("categoryId", "name slug")
+      .lean(),
+    ProductModel.countDocuments(matchFilter),
+  ]);
+
+  const lowerQuery = trimmed.toLowerCase();
+  const ranked = candidates
+    .map((item, idx) => {
+      const lowerName = item.name.toLowerCase();
+      const tier = lowerName.startsWith(lowerQuery)
+        ? 0
+        : lowerName.includes(lowerQuery)
+          ? 1
+          : 2;
+      return { item, tier, idx };
+    })
+    .sort((a, b) => a.tier - b.tier || a.idx - b.idx)
+    .slice(0, limit)
+    .map((entry) => entry.item);
+
+  return { items: ranked, totalCount };
 }
 
 export async function exploreApprovedProducts(
@@ -71,7 +170,6 @@ export async function exploreApprovedProducts(
     matchConditions.averageRating = { $gte: filter.minRating };
   }
 
-  // Only compute effectivePrice when filtering or sorting by price so newest/best_selling use indexes directly
   const needsEffectivePrice =
     typeof filter.minPrice === "number" ||
     typeof filter.maxPrice === "number" ||
@@ -184,60 +282,18 @@ export async function exploreApprovedProducts(
 }
 
 export async function getFeaturedProducts() {
-  const blockedSellerIds = await getBlockedSellerIds();
-  return ProductModel.find({
-    status: "approved",
-    ...(blockedSellerIds.length > 0
-      ? { sellerId: { $nin: blockedSellerIds } }
-      : {}),
-  })
-    .select("-rejectionReason -__v")
-    .sort({ averageRating: -1, totalSales: -1, createdAt: -1 })
-    .limit(6)
-    .populate("categoryId", "name slug")
-    .populate(
-      "sellerId",
-      "name image sellerApplication.storeName sellerVerification.status"
-    )
-    .lean();
+  return findApprovedProductList(
+    { averageRating: -1, totalSales: -1, createdAt: -1 },
+    6
+  );
 }
 
 export async function getTrendingProducts(limit = 6) {
-  const blockedSellerIds = await getBlockedSellerIds();
-  return ProductModel.find({
-    status: "approved",
-    ...(blockedSellerIds.length > 0
-      ? { sellerId: { $nin: blockedSellerIds } }
-      : {}),
-  })
-    .select("-rejectionReason -__v")
-    .sort({ totalSales: -1, averageRating: -1 })
-    .limit(limit)
-    .populate("categoryId", "name slug")
-    .populate(
-      "sellerId",
-      "name image sellerApplication.storeName sellerVerification.status"
-    )
-    .lean();
+  return findApprovedProductList({ totalSales: -1, averageRating: -1 }, limit);
 }
 
 export async function getRecentProducts(limit = 6) {
-  const blockedSellerIds = await getBlockedSellerIds();
-  return ProductModel.find({
-    status: "approved",
-    ...(blockedSellerIds.length > 0
-      ? { sellerId: { $nin: blockedSellerIds } }
-      : {}),
-  })
-    .select("-rejectionReason -__v")
-    .sort({ createdAt: -1 })
-    .limit(limit)
-    .populate("categoryId", "name slug")
-    .populate(
-      "sellerId",
-      "name image sellerApplication.storeName sellerVerification.status"
-    )
-    .lean();
+  return findApprovedProductList({ createdAt: -1 }, limit);
 }
 
 export async function getPublicProductById(productId: string) {
@@ -273,135 +329,4 @@ export async function getPublicProductById(productId: string) {
     .lean();
 
   return { product, reviews };
-}
-
-export async function getFeaturedCreators(limit = 6) {
-  const blockedSellerIds = await getBlockedSellerIds();
-  return ProductModel.aggregate([
-    {
-      $match: {
-        status: "approved",
-        ...(blockedSellerIds.length > 0
-          ? { sellerId: { $nin: blockedSellerIds } }
-          : {}),
-      },
-    },
-    {
-      $group: {
-        _id: "$sellerId",
-        publishedProducts: { $sum: 1 },
-        totalSales: { $sum: "$totalSales" },
-        avgRating: { $avg: "$averageRating" },
-      },
-    },
-    { $sort: { totalSales: -1, publishedProducts: -1 } },
-    {
-      $lookup: {
-        from: "users",
-        localField: "_id",
-        foreignField: "_id",
-        as: "seller",
-      },
-    },
-    { $unwind: "$seller" },
-    {
-      $match: {
-        "seller.role": "seller",
-        "seller.accountStatus": "active",
-      },
-    },
-    { $limit: limit },
-    {
-      $project: {
-        _id: "$seller._id",
-        name: "$seller.name",
-        image: "$seller.image",
-        storeName: "$seller.sellerApplication.storeName",
-        isVerified: {
-          $eq: ["$seller.sellerVerification.status", "verified"],
-        },
-        publishedProducts: 1,
-        totalSales: 1,
-        averageRating: { $round: ["$avgRating", 1] },
-      },
-    },
-  ]);
-}
-
-export async function getPublicCreatorProfile(sellerId: string) {
-  const objectId = toObjectId(sellerId, "sellerId");
-  const seller = await UserModel.findOne({
-    _id: objectId,
-    role: "seller",
-    accountStatus: "active",
-  })
-    .select(
-      "name image bio sellerApplication.storeName sellerApplication.storeDescription sellerApplication.portfolioUrl sellerVerification.status createdAt"
-    )
-    .lean();
-
-  if (!seller) {
-    throw new AppError(404, "Creator profile not found");
-  }
-
-  const products = await ProductModel.find({
-    sellerId: objectId,
-    status: "approved",
-  })
-    .select("-rejectionReason -__v")
-    .sort({ totalSales: -1, createdAt: -1 })
-    .limit(50)
-    .populate("categoryId", "name slug")
-    .lean();
-
-  return { seller, products };
-}
-
-export async function getFeaturedReviews(limit = 6) {
-  const blockedSellerIds = await getBlockedSellerIds();
-  return ReviewModel.aggregate([
-    {
-      $match: {
-        isRemoved: false,
-        ...(blockedSellerIds.length > 0
-          ? { sellerId: { $nin: blockedSellerIds } }
-          : {}),
-      },
-    },
-    { $sort: { rating: -1, createdAt: -1 } },
-    {
-      $lookup: {
-        from: "products",
-        localField: "productId",
-        foreignField: "_id",
-        pipeline: [
-          { $match: { status: "approved" } },
-          { $project: { _id: 1, name: 1, slug: 1, thumbnail: 1 } },
-        ],
-        as: "product",
-      },
-    },
-    { $unwind: "$product" },
-    { $limit: Math.max(4, limit) },
-    {
-      $lookup: {
-        from: "users",
-        localField: "buyerId",
-        foreignField: "_id",
-        pipeline: [{ $project: { _id: 1, name: 1, image: 1 } }],
-        as: "buyer",
-      },
-    },
-    { $unwind: { path: "$buyer", preserveNullAndEmptyArrays: true } },
-    {
-      $project: {
-        _id: 1,
-        rating: 1,
-        comment: 1,
-        createdAt: 1,
-        buyerId: "$buyer",
-        productId: "$product",
-      },
-    },
-  ]);
 }

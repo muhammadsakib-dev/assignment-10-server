@@ -126,7 +126,10 @@ export function resolvePrivateFilePath(fileStorageKey: string): string {
   // Prevent directory traversal attacks by strictly normalizing to basename within private dir
   const safeName = path.basename(fileStorageKey);
   const resolved = path.resolve(PRIVATE_STORAGE_DIR, safeName);
-  if (!resolved.startsWith(PRIVATE_STORAGE_DIR)) {
+  const privatePrefix = PRIVATE_STORAGE_DIR.endsWith(path.sep)
+    ? PRIVATE_STORAGE_DIR
+    : `${PRIVATE_STORAGE_DIR}${path.sep}`;
+  if (!resolved.startsWith(privatePrefix)) {
     throw new AppError(400, "Invalid file storage key");
   }
   return resolved;
