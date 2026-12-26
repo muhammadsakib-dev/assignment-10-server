@@ -3,6 +3,7 @@ import { verifyBuyer, verifyToken } from "../../middleware/auth.middleware.js";
 import { createRateLimiter } from "../../middleware/rateLimit.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
+  cancelPendingStripeOrder,
   createVerifiedReview,
   initiateStripeCheckout,
   submitSellerApplication,
@@ -16,6 +17,7 @@ import type {
   SellerApplicationInput,
 } from "../../types/index.js";
 import {
+  cancelPaymentBodySchema,
   checkoutBodySchema,
   createReviewBodySchema,
   idParamSchema,
@@ -81,6 +83,25 @@ router.post(
       success: true,
       data: order,
       message: "Payment verified successfully",
+    });
+  }
+);
+
+router.post(
+  "/payments/cancel",
+  checkoutRateLimiter,
+  verifyToken,
+  verifyBuyer,
+  validateRequest({ body: cancelPaymentBodySchema }),
+  async (req: AuthenticatedRequest, res) => {
+    const { orderNumber } = req.body as { orderNumber: string };
+    const result = await cancelPendingStripeOrder(req.user!.id, orderNumber);
+    res.json({
+      success: true,
+      data: result,
+      message: result.alreadyPaid
+        ? "This order was already paid and completed"
+        : "Pending checkout order cancelled",
     });
   }
 );

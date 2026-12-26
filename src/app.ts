@@ -28,7 +28,7 @@ export function createApp(): express.Express {
       },
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization", "stripe-signature"],
+      allowedHeaders: ["Content-Type", "Authorization"],
     })
   );
 
@@ -55,28 +55,16 @@ export function createApp(): express.Express {
     next();
   });
 
-  // Stripe webhook requires raw Buffer body for cryptographic signature verification
-  app.use(
-    "/api/payments/webhook",
-    express.raw({ type: "application/json", limit: "2mb" })
-  );
-
   // JSON-only body parsing (urlencoded intentionally omitted to reduce cross-origin form CSRF surface)
   app.use(express.json({ limit: "1mb" }));
 
-  // Global API rate limiter (skips Stripe webhooks so gateway retries are never throttled)
+  // Global API rate limiter
   const globalApiRateLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 120,
     message: "Too many API requests from this IP. Please slow down.",
   });
-  app.use("/api", (req, res, next) => {
-    if (req.path === "/payments/webhook") {
-      next();
-      return;
-    }
-    globalApiRateLimiter(req, res, next);
-  });
+  app.use("/api", globalApiRateLimiter);
 
   // Lightweight structured request logging
   app.use((req, res, next) => {

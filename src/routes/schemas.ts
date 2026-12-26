@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 const objectIdRegex = /^[a-fA-F0-9]{24}$/;
-const stripeSessionIdRegex = /^cs_(test|live)_[a-zA-Z0-9]+$/;
+const stripeSessionIdRegex = /^cs_(test|live)_[a-zA-Z0-9_-]+$/;
+const orderNumberRegex = /^PM-\d{8}-[A-F0-9]{6}$/;
 
 export const objectIdSchema = z
   .string()
@@ -184,6 +185,13 @@ export const verifyPaymentBodySchema = z.object({
     .string()
     .trim()
     .regex(stripeSessionIdRegex, "Invalid Stripe Checkout Session ID format"),
+});
+
+export const cancelPaymentBodySchema = z.object({
+  orderNumber: z
+    .string()
+    .trim()
+    .regex(orderNumberRegex, "Invalid PixelMart order number format"),
 });
 
 export const createReviewBodySchema = z.object({

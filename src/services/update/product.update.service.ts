@@ -1,8 +1,8 @@
-import fs from "node:fs";
 import { AppError } from "../../middleware/error.middleware.js";
 import { CategoryModel, ProductModel } from "../../models/index.js";
 import type { ProductStatus, UpdateProductInput } from "../../types/index.js";
-import { resolvePrivateFilePath, toObjectId } from "../helper.js";
+import { toObjectId } from "../helper.js";
+import { deletePrivateFile } from "../storage.service.js";
 
 export async function updateSellerProduct(
   sellerId: string,
@@ -96,18 +96,13 @@ export async function updateSellerProduct(
 
   await product.save();
 
-  // Safely clean up the superseded local file when a new digital file was uploaded
+  // Safely clean up the superseded asset from GridFS and local disk
   if (
     input.fileStorageKey &&
     previousFileKey &&
     previousFileKey !== input.fileStorageKey
   ) {
-    try {
-      const oldPath = resolvePrivateFilePath(previousFileKey);
-      await fs.promises.unlink(oldPath);
-    } catch {
-      // Non-fatal cleanup miss for superseded local file
-    }
+    await deletePrivateFile(previousFileKey);
   }
 
   const safeObj = product.toObject();

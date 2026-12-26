@@ -6,10 +6,19 @@ dotenv.config();
 const emptyToUndefined = (val: unknown): unknown =>
   typeof val === "string" && val.trim() === "" ? undefined : val;
 
-const isPlaceholderValue = (val: string): boolean =>
-  val.trim().length === 0 ||
-  val.includes("your_dev_") ||
-  val.includes("your_prod_");
+const isPlaceholderValue = (val: string): boolean => {
+  const trimmed = val.trim();
+  return (
+    trimmed.length === 0 ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("<") ||
+    trimmed.includes("your_dev_") ||
+    trimmed.includes("your_prod_") ||
+    trimmed.toLowerCase().includes("placeholder")
+  );
+};
+
+const stripeSecretKeyPattern = /^(sk|rk)_(test|live)_[a-zA-Z0-9_-]{10,}$/;
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
@@ -33,8 +42,17 @@ const envSchema = z.object({
     .string()
     .min(16, "BETTER_AUTH_SECRET must be at least 16 characters"),
   BETTER_AUTH_URL: z.string().url("BETTER_AUTH_URL must be a valid URL"),
-  STRIPE_SECRET_KEY: z.preprocess(emptyToUndefined, z.string().default("")),
-  STRIPE_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().default("")),
+  STRIPE_SECRET_KEY: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .default("")
+      .refine(
+        (val) => isPlaceholderValue(val) || stripeSecretKeyPattern.test(val),
+        "STRIPE_SECRET_KEY must start with sk_test_, sk_live_, rk_test_, or rk_live_ (never use a publishable pk_ key on the backend)"
+      )
+  ),
   PAYMENT_SUCCESS_URL: z.preprocess(
     emptyToUndefined,
     z.string().url().default("http://localhost:3000/payment/success")
@@ -71,9 +89,11 @@ if (!parsedEnv.success) {
 export const env = parsedEnv.data;
 
 export const isStripeConfigured = !isPlaceholderValue(env.STRIPE_SECRET_KEY);
-export const isStripeWebhookConfigured = !isPlaceholderValue(
-  env.STRIPE_WEBHOOK_SECRET
-);
+export const stripeMode: "test" | "live" | "unconfigured" = !isStripeConfigured
+  ? "unconfigured"
+  : env.STRIPE_SECRET_KEY.includes("_live_")
+    ? "live"
+    : "test";
 export const isGeminiConfigured = !isPlaceholderValue(env.GEMINI_API_KEY);
 
 export const ALLOWED_ORIGINS: readonly string[] = env.CLIENT_URL.split(",")

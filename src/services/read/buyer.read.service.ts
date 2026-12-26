@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { AppError } from "../../middleware/error.middleware.js";
 import {
   OrderModel,
@@ -10,7 +9,6 @@ import type { PaginationMeta } from "../../types/index.js";
 import {
   buildPaginationMeta,
   getBlockedSellerIds,
-  resolvePrivateFilePath,
   SAFE_USER_FIELDS,
   toObjectId,
 } from "../helper.js";
@@ -155,18 +153,11 @@ export async function prepareAuthorizedDownload(
   }
 
   const product = await ProductModel.findById(productObjectId)
-    .select("+fileStorageKey name fileType")
+    .select("+fileStorageKey name slug fileType")
     .lean();
 
   if (!product || !product.fileStorageKey) {
     throw new AppError(404, "Digital asset file is unavailable");
-  }
-
-  const absolutePath = resolvePrivateFilePath(product.fileStorageKey);
-  try {
-    await fs.promises.access(absolutePath, fs.constants.R_OK);
-  } catch {
-    throw new AppError(404, "Stored digital file could not be located");
   }
 
   await OrderModel.updateOne(
@@ -183,8 +174,11 @@ export async function prepareAuthorizedDownload(
     : "";
 
   return {
-    absolutePath,
+    fileStorageKey: product.fileStorageKey,
     downloadName: `${sanitizedBase || "pixelmart-asset"}${ext}`,
+    productName: product.name,
+    productSlug: product.slug,
+    fileType: product.fileType,
   };
 }
 

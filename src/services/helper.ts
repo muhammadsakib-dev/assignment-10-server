@@ -1,29 +1,12 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import mongoose from "mongoose";
-import Stripe from "stripe";
-import { env, isStripeConfigured } from "../config/env.js";
 import { AppError } from "../middleware/error.middleware.js";
 import { PRIVATE_STORAGE_DIR } from "../middleware/upload.middleware.js";
 import { ProductModel, ReviewModel, UserModel } from "../models/index.js";
 import type { PaginationMeta } from "../types/index.js";
 
 const PLATFORM_COMMISSION_RATE = 0.1;
-
-let stripeInstance: Stripe | null = null;
-
-export function getStripeClient(): Stripe {
-  if (!isStripeConfigured) {
-    throw new AppError(
-      503,
-      "Stripe payment gateway is currently skipped/not configured on the server"
-    );
-  }
-  if (!stripeInstance) {
-    stripeInstance = new Stripe(env.STRIPE_SECRET_KEY);
-  }
-  return stripeInstance;
-}
 
 export function toObjectId(
   id: string,

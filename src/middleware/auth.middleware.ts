@@ -1,19 +1,42 @@
 import crypto from "node:crypto";
 import type { NextFunction, Response } from "express";
-import { createRemoteJWKSet, errors as joseErrors, jwtVerify } from "jose";
+import {
+  createLocalJWKSet,
+  createRemoteJWKSet,
+  errors as joseErrors,
+  type JSONWebKeySet,
+  type JWK,
+  jwtVerify,
+} from "jose";
 import mongoose from "mongoose";
 import { ALLOWED_ORIGINS, env } from "../config/env.js";
 import { UserModel } from "../models/index.js";
 import type { AuthenticatedRequest, UserRole } from "../types/index.js";
 import { AppError } from "./error.middleware.js";
 
-const jwksUrl = new URL("/api/auth/jwks", env.BETTER_AUTH_URL);
+const normalizedAuthUrl = env.BETTER_AUTH_URL.replace(/\/+$/, "");
+const jwksUrl = new URL("/api/auth/jwks", `${normalizedAuthUrl}/`);
 const remoteJwks = createRemoteJWKSet(jwksUrl);
 const sharedSecretKey = new TextEncoder().encode(env.BETTER_AUTH_SECRET);
 
 const ASYMMETRIC_JWT_ALGS = ["EdDSA", "ES256", "RS256"];
 const JWT_AUDIENCE = "pixelmart-api";
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const MONGO_JWKS_CACHE_TTL_MS = 60_000;
+const JWKS_GRACE_PERIOD_MS = 2_592_000 * 1000; // 30 days (matches Better Auth default)
+
+type BetterAuthJwkDoc = {
+  _id: mongoose.Types.ObjectId | string;
+  id?: string;
+  alg?: string;
+  publicKey: string;
+  expiresAt?: Date | string | null;
+};
+
+let mongoJwksCache: {
+  keySet: JSONWebKeySet;
+  expiresAt: number;
+} | null = null;
 
 type BetterAuthSessionDoc = {
   token: string;
@@ -124,43 +147,119 @@ function verifyBetterAuthCookieSignature(
   );
 }
 
+async function loadMongoJwks(): Promise<JSONWebKeySet | null> {
+  const now = Date.now();
+  if (mongoJwksCache && mongoJwksCache.expiresAt > now) {
+    return mongoJwksCache.keySet;
+  }
+
+  const db = mongoose.connection.db;
+  if (!db) {
+    return null;
+  }
+
+  const docs = await db
+    .collection<BetterAuthJwkDoc>("jwks")
+    .find({})
+    .toArray();
+
+  const keys: JWK[] = [];
+  for (const doc of docs) {
+    if (doc.expiresAt) {
+      const expiresMs = new Date(doc.expiresAt).getTime();
+      if (
+        !Number.isNaN(expiresMs) &&
+        expiresMs + JWKS_GRACE_PERIOD_MS <= now
+      ) {
+        continue;
+      }
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(doc.publicKey);
+      if (typeof parsed !== "object" || parsed === null) continue;
+      const kid = typeof doc.id === "string" ? doc.id : doc._id.toString();
+      keys.push({
+        alg: typeof doc.alg === "string" ? doc.alg : "EdDSA",
+        ...(parsed as JWK),
+        kid,
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  if (keys.length === 0) {
+    return null;
+  }
+
+  const keySet: JSONWebKeySet = { keys };
+  mongoJwksCache = {
+    keySet,
+    expiresAt: now + MONGO_JWKS_CACHE_TTL_MS,
+  };
+  return keySet;
+}
+
+function extractIdentityFromPayload(
+  payload: Record<string, unknown>
+): VerifiedIdentity {
+  return {
+    userId:
+      typeof payload.sub === "string"
+        ? payload.sub
+        : typeof payload.id === "string"
+          ? payload.id
+          : undefined,
+    email: typeof payload.email === "string" ? payload.email : undefined,
+  };
+}
+
+async function verifyJwtWithMongoJwks(token: string): Promise<VerifiedIdentity> {
+  const keySet = await loadMongoJwks();
+  if (!keySet) {
+    throw new AppError(401, "No active JWKS keys available");
+  }
+  const localJwks = createLocalJWKSet(keySet);
+  const { payload } = await jwtVerify(token, localJwks, {
+    issuer: normalizedAuthUrl,
+    audience: JWT_AUDIENCE,
+    algorithms: ASYMMETRIC_JWT_ALGS,
+  });
+  return extractIdentityFromPayload(payload);
+}
+
 async function verifyJwtToken(token: string): Promise<VerifiedIdentity> {
   try {
     const { payload } = await jwtVerify(token, remoteJwks, {
-      issuer: env.BETTER_AUTH_URL,
+      issuer: normalizedAuthUrl,
       audience: JWT_AUDIENCE,
       algorithms: ASYMMETRIC_JWT_ALGS,
     });
-    return {
-      userId:
-        typeof payload.sub === "string"
-          ? payload.sub
-          : typeof payload.id === "string"
-            ? payload.id
-            : undefined,
-      email: typeof payload.email === "string" ? payload.email : undefined,
-    };
+    return extractIdentityFromPayload(payload);
   } catch (jwksError: unknown) {
     if (jwksError instanceof joseErrors.JWTExpired) {
       throw new AppError(401, "Authentication token has expired");
     }
 
+    // Resilient fallback: verify directly against Better Auth's shared MongoDB "jwks" collection
+    // so cold-start HTTP timeouts between Vercel and Render never cause false 401 errors
+    try {
+      return await verifyJwtWithMongoJwks(token);
+    } catch (mongoJwksError: unknown) {
+      if (mongoJwksError instanceof joseErrors.JWTExpired) {
+        throw new AppError(401, "Authentication token has expired");
+      }
+    }
+
     // Symmetric HS256 fallback strictly pinned to HS256, issuer, and audience
     try {
       const { payload } = await jwtVerify(token, sharedSecretKey, {
-        issuer: env.BETTER_AUTH_URL,
+        issuer: normalizedAuthUrl,
         audience: JWT_AUDIENCE,
         algorithms: ["HS256"],
       });
-      return {
-        userId:
-          typeof payload.sub === "string"
-            ? payload.sub
-            : typeof payload.id === "string"
-              ? payload.id
-              : undefined,
-        email: typeof payload.email === "string" ? payload.email : undefined,
-      };
+      return extractIdentityFromPayload(payload);
     } catch (secretError: unknown) {
       if (secretError instanceof joseErrors.JWTExpired) {
         throw new AppError(401, "Authentication token has expired");

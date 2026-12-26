@@ -10,6 +10,8 @@ import {
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   createSellerProduct,
+  deletePrivateFile,
+  persistPrivateFileToGridFs,
   submitSellerVerification,
 } from "../../services/index.js";
 import type {
@@ -82,12 +84,24 @@ router.post(
       throw new AppError(400, "fileType and fileSize are required");
     }
 
-    const product = await createSellerProduct(req.user!.id, {
-      ...body,
-      fileStorageKey: req.file.filename,
-      fileType,
-      fileSize,
-    });
+    await persistPrivateFileToGridFs(
+      req.file.filename,
+      req.file.path,
+      req.file.mimetype
+    );
+
+    let product: Awaited<ReturnType<typeof createSellerProduct>>;
+    try {
+      product = await createSellerProduct(req.user!.id, {
+        ...body,
+        fileStorageKey: req.file.filename,
+        fileType,
+        fileSize,
+      });
+    } catch (err: unknown) {
+      await deletePrivateFile(req.file.filename);
+      throw err;
+    }
     res.status(201).json({
       success: true,
       data: product,

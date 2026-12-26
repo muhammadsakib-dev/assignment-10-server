@@ -7,7 +7,11 @@ import {
   validateUploadedDigitalFile,
 } from "../../middleware/upload.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
-import { updateSellerProduct } from "../../services/index.js";
+import {
+  deletePrivateFile,
+  persistPrivateFileToGridFs,
+  updateSellerProduct,
+} from "../../services/index.js";
 import type {
   AuthenticatedRequest,
   UpdateProductInput,
@@ -49,10 +53,26 @@ router.patch(
         }
       : {};
 
-    const updated = await updateSellerProduct(req.user!.id, id, {
-      ...body,
-      ...uploadedFileFields,
-    });
+    if (req.file) {
+      await persistPrivateFileToGridFs(
+        req.file.filename,
+        req.file.path,
+        req.file.mimetype
+      );
+    }
+
+    let updated: Awaited<ReturnType<typeof updateSellerProduct>>;
+    try {
+      updated = await updateSellerProduct(req.user!.id, id, {
+        ...body,
+        ...uploadedFileFields,
+      });
+    } catch (err: unknown) {
+      if (req.file) {
+        await deletePrivateFile(req.file.filename);
+      }
+      throw err;
+    }
     res.json({
       success: true,
       data: updated,

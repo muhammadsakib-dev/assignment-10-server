@@ -4,6 +4,7 @@ import {
   env,
   isGeminiConfigured,
   isStripeConfigured,
+  stripeMode,
 } from "../../config/env.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
@@ -37,8 +38,10 @@ router.get("/health", (_req, res) => {
       ...(env.NODE_ENV !== "production"
         ? {
             integrations: {
-              payment: isStripeConfigured ? "configured" : "skipped",
-              ai: isGeminiConfigured ? "configured" : "skipped",
+              payment: isStripeConfigured
+                ? `configured (${stripeMode})`
+                : "not_configured",
+              ai: isGeminiConfigured ? "configured" : "not_configured",
             },
           }
         : {}),

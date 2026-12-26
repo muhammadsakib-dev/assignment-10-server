@@ -5,6 +5,7 @@ import {
   env,
   isGeminiConfigured,
   isStripeConfigured,
+  stripeMode,
 } from "./config/env.js";
 import { logger } from "./config/logger.js";
 
@@ -20,8 +21,8 @@ async function startServer(): Promise<void> {
       {
         port: env.PORT,
         env: env.NODE_ENV,
-        payment: isStripeConfigured ? "configured" : "skipped",
-        ai: isGeminiConfigured ? "configured" : "skipped",
+        payment: isStripeConfigured ? `configured (${stripeMode})` : "not_configured",
+        ai: isGeminiConfigured ? "configured" : "not_configured",
       },
       "PixelMart API server is listening"
     );

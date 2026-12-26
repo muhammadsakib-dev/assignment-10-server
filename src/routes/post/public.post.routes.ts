@@ -6,7 +6,6 @@ import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   type AiChatHistoryItem,
   generateAiProductRecommendations,
-  handleStripeWebhookEvent,
   streamAiProductRecommendations,
 } from "../../services/index.js";
 import { aiRecommendationBodySchema } from "../schemas.js";
@@ -91,16 +90,5 @@ router.post(
     }
   }
 );
-
-// Raw body is captured specifically for this path in app.ts before express.json()
-router.post("/payments/webhook", async (req, res) => {
-  const signature = req.headers["stripe-signature"];
-  const sigValue = Array.isArray(signature) ? signature[0] : signature;
-  if (!Buffer.isBuffer(req.body)) {
-    throw new AppError(400, "Raw webhook payload is required");
-  }
-  const result = await handleStripeWebhookEvent(req.body, sigValue);
-  res.json({ success: true, data: result });
-});
 
 export const publicPostRouter = router;

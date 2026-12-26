@@ -1,15 +1,15 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import type Stripe from "stripe";
-import { env, isStripeWebhookConfigured } from "../../config/env.js";
+import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { getStripeClient } from "../../config/stripe.js";
 import { AppError } from "../../middleware/error.middleware.js";
 import { OrderModel, PaymentModel, ProductModel } from "../../models/index.js";
 import type { CheckoutInput, IOrderItem } from "../../types/index.js";
 import {
   calculateItemPricing,
   getBlockedSellerIds,
-  getStripeClient,
   roundCurrency,
   toObjectId,
 } from "../helper.js";
@@ -18,6 +18,19 @@ function generateOrderNumber(): string {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const randomPart = crypto.randomBytes(3).toString("hex").toUpperCase();
   return `PM-${datePart}-${randomPart}`;
+}
+
+function getSafeStripeProductImages(thumbnail: string): string[] {
+  const trimmed = thumbnail.trim();
+  if (!trimmed || trimmed.length > 2048) {
+    return [];
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" ? [parsed.toString()] : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function initiateStripeCheckout(
@@ -136,12 +149,11 @@ export async function initiateStripeCheckout(
           unit_amount: Math.round(item.effectivePrice * 100),
           product_data: {
             name: item.productName,
-            images: item.thumbnail.startsWith("http") ? [item.thumbnail] : [],
+            images: getSafeStripeProductImages(item.thumbnail),
           },
         },
       })),
       metadata: orderMetadata,
-      // Propagate metadata onto PaymentIntent so payment_intent.payment_failed updates this Order
       payment_intent_data: {
         metadata: orderMetadata,
       },
@@ -217,7 +229,7 @@ async function finalizePaidStripeSession(session: Stripe.Checkout.Session) {
       ? session.payment_intent
       : session.payment_intent?.id ?? session.id;
 
-  // Atomic guard ensures idempotency even if webhook and verify endpoint race
+  // Atomic guard ensures idempotency if verify endpoint is called multiple times
   const updatedOrder = await OrderModel.findOneAndUpdate(
     { _id: orderObjectId, paymentStatus: { $ne: "paid" } },
     {
@@ -277,58 +289,6 @@ async function finalizePaidStripeSession(session: Stripe.Checkout.Session) {
     .lean();
 }
 
-export async function handleStripeWebhookEvent(
-  rawBody: Buffer,
-  signatureHeader: string | undefined
-): Promise<{ received: boolean }> {
-  if (!isStripeWebhookConfigured) {
-    throw new AppError(
-      503,
-      "Stripe webhook secret is currently skipped/not configured"
-    );
-  }
-  if (!signatureHeader) {
-    throw new AppError(400, "Missing Stripe signature header");
-  }
-
-  const stripe = getStripeClient();
-  let event: Stripe.Event;
-  try {
-    event = stripe.webhooks.constructEvent(
-      rawBody,
-      signatureHeader,
-      env.STRIPE_WEBHOOK_SECRET
-    );
-  } catch {
-    throw new AppError(400, "Invalid Stripe webhook signature");
-  }
-
-  if (event.type === "checkout.session.completed") {
-    const session = event.data.object as Stripe.Checkout.Session;
-    await finalizePaidStripeSession(session);
-  } else if (event.type === "checkout.session.expired") {
-    const session = event.data.object as Stripe.Checkout.Session;
-    const orderId = session.metadata?.orderId;
-    if (orderId && mongoose.isValidObjectId(orderId)) {
-      await OrderModel.findOneAndUpdate(
-        { _id: orderId, paymentStatus: "pending" },
-        { $set: { paymentStatus: "cancelled", orderStatus: "cancelled" } }
-      );
-    }
-  } else if (event.type === "payment_intent.payment_failed") {
-    const paymentIntent = event.data.object as Stripe.PaymentIntent;
-    const orderId = paymentIntent.metadata?.orderId;
-    if (orderId && mongoose.isValidObjectId(orderId)) {
-      await OrderModel.findOneAndUpdate(
-        { _id: orderId, paymentStatus: "pending" },
-        { $set: { paymentStatus: "failed", orderStatus: "cancelled" } }
-      );
-    }
-  }
-
-  return { received: true };
-}
-
 export async function verifyStripePaymentSession(
   buyerId: string,
   sessionId: string
@@ -336,8 +296,26 @@ export async function verifyStripePaymentSession(
   const stripe = getStripeClient();
   const session = await stripe.checkout.sessions.retrieve(sessionId);
 
-  if (!session.metadata?.orderId || session.metadata.buyerId !== buyerId) {
+  const orderId = session.metadata?.orderId;
+  if (!orderId || session.metadata?.buyerId !== buyerId) {
     throw new AppError(403, "Payment session does not belong to this user");
+  }
+
+  if (session.status === "expired") {
+    if (mongoose.isValidObjectId(orderId)) {
+      await OrderModel.findOneAndUpdate(
+        {
+          _id: toObjectId(orderId, "orderId"),
+          buyerId: toObjectId(buyerId, "buyerId"),
+          paymentStatus: "pending",
+        },
+        { $set: { paymentStatus: "cancelled", orderStatus: "cancelled" } }
+      );
+    }
+    throw new AppError(
+      400,
+      "Checkout session has expired. Please start a new checkout."
+    );
   }
 
   if (session.payment_status !== "paid") {
@@ -353,4 +331,85 @@ export async function verifyStripePaymentSession(
   }
 
   return order;
+}
+
+export async function cancelPendingStripeOrder(
+  buyerId: string,
+  orderNumber: string
+): Promise<{
+  orderNumber: string;
+  status: "cancelled" | "paid" | "failed" | "refunded" | "pending";
+  alreadyPaid: boolean;
+}> {
+  const buyerObjectId = toObjectId(buyerId, "buyerId");
+  const order = await OrderModel.findOne({
+    orderNumber,
+    buyerId: buyerObjectId,
+  });
+
+  if (!order) {
+    throw new AppError(404, "Order not found");
+  }
+
+  if (order.paymentStatus === "paid") {
+    return {
+      orderNumber: order.orderNumber,
+      status: "paid",
+      alreadyPaid: true,
+    };
+  }
+
+  if (order.paymentStatus !== "pending") {
+    return {
+      orderNumber: order.orderNumber,
+      status: order.paymentStatus,
+      alreadyPaid: false,
+    };
+  }
+
+  if (order.stripeSessionId) {
+    try {
+      const stripe = getStripeClient();
+      const session = await stripe.checkout.sessions.retrieve(
+        order.stripeSessionId
+      );
+
+      // Guard against cancelling an order whose payment actually succeeded on Stripe
+      if (session.payment_status === "paid") {
+        await finalizePaidStripeSession(session);
+        return {
+          orderNumber: order.orderNumber,
+          status: "paid",
+          alreadyPaid: true,
+        };
+      }
+
+      if (session.status === "open") {
+        try {
+          await stripe.checkout.sessions.expire(session.id);
+        } catch (expireErr: unknown) {
+          logger.warn(
+            { err: expireErr, orderNumber: order.orderNumber },
+            "Unable to expire open Stripe Checkout session during cancellation"
+          );
+        }
+      }
+    } catch (retrieveErr: unknown) {
+      logger.warn(
+        { err: retrieveErr, orderNumber: order.orderNumber },
+        "Unable to retrieve Stripe Checkout session during order cancellation"
+      );
+    }
+  }
+
+  await OrderModel.findOneAndUpdate(
+    { _id: order._id, paymentStatus: "pending" },
+    { $set: { paymentStatus: "cancelled", orderStatus: "cancelled" } }
+  );
+
+  return {
+    orderNumber: order.orderNumber,
+    status: "cancelled",
+    alreadyPaid: false,
+  };
 }

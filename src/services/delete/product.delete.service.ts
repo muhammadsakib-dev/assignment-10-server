@@ -1,7 +1,7 @@
-import fs from "node:fs";
 import { AppError } from "../../middleware/error.middleware.js";
 import { OrderModel, ProductModel } from "../../models/index.js";
-import { resolvePrivateFilePath, toObjectId } from "../helper.js";
+import { toObjectId } from "../helper.js";
+import { deletePrivateFile } from "../storage.service.js";
 
 async function safelyRemoveOrArchiveProduct(
   productId: string,
@@ -38,12 +38,7 @@ async function safelyRemoveOrArchiveProduct(
   await ProductModel.deleteOne({ _id: productObjectId });
 
   if (fileKey) {
-    try {
-      const filePath = resolvePrivateFilePath(fileKey);
-      await fs.promises.unlink(filePath);
-    } catch {
-      // Non-fatal cleanup miss for missing local artifact
-    }
+    await deletePrivateFile(fileKey);
   }
 
   return { action: "deleted", productId };

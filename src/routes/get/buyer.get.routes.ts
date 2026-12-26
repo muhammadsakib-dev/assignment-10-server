@@ -9,6 +9,7 @@ import {
   getBuyerReviewsAndEligibleProducts,
   getBuyerWishlist,
   prepareAuthorizedDownload,
+  streamAuthorizedPrivateFile,
 } from "../../services/index.js";
 import type { AuthenticatedRequest, PaginationParams } from "../../types/index.js";
 import {
@@ -77,13 +78,12 @@ router.get(
       orderId: string;
       productId: string;
     };
-    const { absolutePath, downloadName } = await prepareAuthorizedDownload(
+    const downloadMeta = await prepareAuthorizedDownload(
       req.user!.id,
       orderId,
       productId
     );
-    res.setHeader("Cache-Control", "private, no-store");
-    res.download(absolutePath, downloadName);
+    await streamAuthorizedPrivateFile(res, downloadMeta);
   }
 );
 

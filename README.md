@@ -10,14 +10,14 @@
 
 This repository houses the independent **Express 5 + TypeScript + MongoDB/Mongoose** backend REST API for **PixelMart**, a multi-vendor digital product marketplace.
 
-It handles database persistence, cryptographic verification of Better Auth `EdDSA / Ed25519` JWTs, role-based access control (`buyer`, `seller`, `admin`), MongoDB aggregation analytics, server-side search/filtering/sorting/pagination, private digital product file storage and authorized delivery, Seller & Product moderation workflows, Stripe checkout/webhook hooks, and Gemini AI recommendation endpoints.
+It handles database persistence, cryptographic verification of Better Auth `EdDSA / Ed25519` JWTs, role-based access control (`buyer`, `seller`, `admin`), MongoDB aggregation analytics, server-side search/filtering/sorting/pagination, private digital product file storage and authorized delivery, Seller & Product moderation workflows, server-verified Stripe Checkout payments, and Gemini AI recommendation endpoints.
 
 ---
 
 ## Key Features
 
 ### Authentication Verification & Role-Based Access Control (RBAC)
-- **Better Auth JWT / JWKS Verification:** Verifies short-lived `EdDSA` tokens issued by the Next.js Better Auth instance against JWKS/DB keys using `jose`, followed by a live MongoDB user lookup to enforce real-time `role` and `accountStatus` (see [AUTH_VERIFICATION.md](./docs/AUTH_VERIFICATION.md)).
+- **Better Auth JWT / JWKS Verification:** Verifies short-lived `EdDSA` tokens issued by the Next.js Better Auth instance against remote JWKS with a cached MongoDB `jwks` collection fallback (and trailing-slash issuer normalization) using `jose`, followed by a live MongoDB user lookup to enforce real-time `role` and `accountStatus` (see [AUTH_VERIFICATION.md](./docs/AUTH_VERIFICATION.md)).
 - **Reusable Security Middleware:** `verifyToken`, `verifyAdmin`, `verifySeller`, `verifyBuyer`, and service-level ownership verification ensure users cannot escalate privileges or access private resources belonging to other users.
 - **Immediate Block Enforcement:** Blocking an account immediately invalidates authenticated operations across downloads, checkout, uploads, and dashboard routes.
 - **Admin Safeguards:** Prevents self-demotion/self-blocking and blocks removal or demotion of the last active Admin account.
@@ -31,8 +31,8 @@ It handles database persistence, cryptographic verification of Better Auth `EdDS
 - **Live Search Suggestions (`/api/products/suggestions`):** Fast database-backed autocomplete ranking exact prefix and partial matches.
 
 ### Private Digital Asset Storage & Moderation Workflows
-- **Private Uploads (`multer` + Content Verification):** Seller product files are validated against extension allowlists, disallowed inner executable extensions, and magic-byte/safe-SVG signatures (`validateUploadedDigitalFile`) before delivery, and stored outside public static routes inside `UPLOAD_STORAGE_DIR` (defaults to `storage/private/`) with `path.sep` traversal containment.
-- **Authorized File Delivery:** Buyers can download digital files (`/api/buyer/orders/:orderId/download/:productId`) only after verified `paid` order ownership.
+- **Private Uploads (`multer` + Content Verification + MongoDB GridFS):** Seller product files are validated against extension allowlists, disallowed inner executable extensions, and magic-byte/safe-SVG signatures (`validateUploadedDigitalFile`) before delivery, persisted durably in MongoDB GridFS (`private_assets` bucket) alongside local `UPLOAD_STORAGE_DIR` (defaults to `storage/private/`), and never exposed via public static routes.
+- **Authorized File Delivery:** Buyers can download digital files (`/api/buyer/orders/:orderId/download/:productId`) only after verified `paid` order ownership. Downloads stream from GridFS first, fall back to local private disk (auto-backfilling GridFS), and serve a safe demo manifest fallback for seeded assets whose local stub files are not present on ephemeral hosts.
 - **End-to-End Marketplace Workflows:** Seller application & portfolio submission (`Pending` → `Approved`/`Rejected`), Seller verification badges, Product approval/rejection reasons, archive-instead-of-delete preservation when orders exist, and Buyer wishlist & verified reviews.
 
 ### Production Security & Reliability
@@ -58,9 +58,8 @@ All API endpoints are mounted under `/api`:
 | | `GET` | `/api/seller-applications/me` | Authenticated |
 | | `POST` | `/api/seller-applications` | Buyer |
 | **Buyer & Checkout** | `GET` | `/api/buyer/overview`, `/api/buyer/orders`, `/api/buyer/orders/:orderId`, `/api/buyer/orders/:orderId/download/:productId`, `/api/buyer/reviews`, `/api/buyer/wishlist` | Buyer |
-| | `POST` | `/api/buyer/wishlist/:id`, `/api/orders/checkout`, `/api/payments/verify`, `/api/reviews` | Buyer |
+| | `POST` | `/api/buyer/wishlist/:id`, `/api/orders/checkout`, `/api/payments/verify`, `/api/payments/cancel`, `/api/reviews` | Buyer |
 | | `PATCH` / `DELETE` | `/api/reviews/:id` | Buyer *(owner)* |
-| | `POST` | `/api/payments/webhook` | Stripe Signature *(raw body)* |
 | **Seller** | `GET` | `/api/seller/overview`, `/api/seller/products`, `/api/seller/sales`, `/api/seller/earnings`, `/api/seller/reviews` | Seller |
 | | `POST` | `/api/seller/products` *(multipart upload)*, `/api/seller/verification` | Seller |
 | | `PATCH` / `DELETE` | `/api/seller/products/:id` | Seller *(owner)* |
@@ -86,7 +85,7 @@ All API endpoints are mounted under `/api`:
 | `multer` | `^2.5.0` | Multipart digital asset upload handling into private storage |
 | `pino` | `^10.4.0` | Structured JSON application and request logging |
 | `dotenv` | `^18.0.10` | Loads environment variables from `.env` |
-| `stripe` | `^23.3.0` | Stripe Checkout and signed webhook verification SDK |
+| `stripe` | `^23.3.0` | Stripe Hosted Checkout and server-side session verification SDK |
 | `@google/genai` | `^3.10.0` | Official Google Gemini SDK for AI product discovery recommendations |
 
 ### DevDependencies
@@ -125,12 +124,13 @@ server/
     │   └── delete/             # buyer, seller, admin DELETE route modules + barrel
     ├── services/
     │   ├── helper.ts           # Shared service utilities and path safety helpers
+    │   ├── storage.service.ts  # Durable MongoDB GridFS + private disk asset storage
     │   ├── create/             # Creation & initiation business logic
     │   ├── read/               # Split public, buyer, seller, admin read & aggregation services
     │   ├── update/             # State transitions & moderation updates
     │   └── delete/             # Archive/deletion handlers
     ├── types/                  # Self-contained backend TypeScript domain types
-    ├── app.ts                  # Express app, raw webhook hook, CORS, routes, error handler
+    ├── app.ts                  # Express app, CORS, rate limiting, routes, error handler
     ├── server.ts               # Server bootstrap & graceful shutdown
     └── seed.ts                 # Category / initial admin setup utility
 ```
@@ -152,9 +152,8 @@ MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/<database>
 BETTER_AUTH_URL=http://localhost:3000
 BETTER_AUTH_SECRET=your_dev_better_auth_secret_min_32_chars
 
-# Payment (Stripe) — Leave placeholder until Stripe integration is active
-STRIPE_SECRET_KEY=your_dev_stripe_secret_key
-STRIPE_WEBHOOK_SECRET=your_dev_stripe_webhook_secret
+# Payment Gateway (Stripe)
+STRIPE_SECRET_KEY=sk_test_your_dev_stripe_secret_key
 PAYMENT_SUCCESS_URL=http://localhost:3000/payment/success
 PAYMENT_FAIL_URL=http://localhost:3000/payment/failed
 PAYMENT_CANCEL_URL=http://localhost:3000/payment/cancelled
@@ -179,7 +178,6 @@ AI_MODEL=gemma-4-26b-a4b-it
 # BETTER_AUTH_URL=https://your-pixelmart-client.vercel.app
 # BETTER_AUTH_SECRET=your_prod_better_auth_secret_min_32_chars_matching_client
 # STRIPE_SECRET_KEY=sk_live_or_test_your_prod_key
-# STRIPE_WEBHOOK_SECRET=whsec_your_prod_webhook_secret
 # PAYMENT_SUCCESS_URL=https://your-pixelmart-client.vercel.app/payment/success
 # PAYMENT_FAIL_URL=https://your-pixelmart-client.vercel.app/payment/failed
 # PAYMENT_CANCEL_URL=https://your-pixelmart-client.vercel.app/payment/cancelled
