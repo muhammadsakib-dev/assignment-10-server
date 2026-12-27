@@ -25,6 +25,7 @@ import {
   handleSslcommerzSuccessCallback,
   listActiveCategories,
 } from "../../services/index.js";
+import { buildPaginationMeta } from "../../services/helper.js";
 import type { ProductFilterQuery } from "../../types/index.js";
 import {
   exploreProductsQuerySchema,
@@ -49,6 +50,9 @@ router.get("/health", (_req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
   res.status(dbReady ? 200 : 503).json({
     success: dbReady,
+    ...(dbReady
+      ? {}
+      : { message: "Database service is temporarily unavailable" }),
     data: {
       status: dbReady ? "healthy" : "degraded",
       database: dbReady ? "connected" : "disconnected",
@@ -158,12 +162,7 @@ router.get(
     res.json({
       success: true,
       data: items,
-      meta: {
-        totalCount,
-        currentPage: 1,
-        totalPages: 1,
-        pageSize: limit,
-      },
+      meta: buildPaginationMeta(totalCount, 1, limit),
     });
   }
 );

@@ -39,21 +39,37 @@ export function globalErrorHandler(
   err: unknown,
   req: Request,
   res: Response<ApiErrorResponse>,
-  _next: NextFunction
+  next: NextFunction
 ): void {
   // Remove any multer-uploaded file on failed requests to prevent orphaned disk exhaustion
   if (req.file?.path) {
     void fs.promises.unlink(req.file.path).catch(() => undefined);
   }
 
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
   let statusCode = 500;
   let message = "Internal server error";
   let errorPayload: unknown;
+
+  const bodyParserType =
+    typeof err === "object" && err !== null && "type" in err
+      ? (err as { type?: unknown }).type
+      : undefined;
 
   if (err instanceof AppError) {
     statusCode = err.statusCode;
     message = err.message;
     errorPayload = err.details;
+  } else if (bodyParserType === "entity.parse.failed") {
+    statusCode = 400;
+    message = "Invalid JSON payload";
+  } else if (bodyParserType === "entity.too.large") {
+    statusCode = 413;
+    message = "Request payload exceeds maximum allowed size";
   } else if (err instanceof ZodError) {
     statusCode = 400;
     message = "Validation failed";

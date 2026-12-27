@@ -23,7 +23,12 @@ export async function getAuthenticatedUserProfile(userId: string) {
     throw new AppError(404, "User profile not found");
   }
 
-  return user;
+  return {
+    ...user,
+    sellerApplication: user.sellerApplication ?? { status: "none" },
+    sellerVerification: user.sellerVerification ?? { status: "unverified" },
+    wishlist: user.wishlist ?? [],
+  };
 }
 
 export async function getBuyerOverview(buyerId: string) {
@@ -204,29 +209,22 @@ export async function prepareAuthorizedDownload(
 export async function getBuyerReviewsAndEligibleProducts(buyerId: string) {
   const buyerObjectId = toObjectId(buyerId, "buyerId");
 
-  const [reviews, paidOrders] = await Promise.all([
-    ReviewModel.find({ buyerId: buyerObjectId, isRemoved: false })
-      .sort({ createdAt: -1 })
-      .populate("productId", "name slug thumbnail")
-      .lean(),
-    OrderModel.find({ buyerId: buyerObjectId, paymentStatus: "paid" })
-      .select("items.productId items.productName items.thumbnail")
-      .lean(),
-  ]);
+  const [reviews, allBuyerReviews, paidOrders, blockedSellerIds] =
+    await Promise.all([
+      ReviewModel.find({ buyerId: buyerObjectId, isRemoved: false })
+        .sort({ createdAt: -1 })
+        .populate("productId", "name slug thumbnail")
+        .lean(),
+      ReviewModel.find({ buyerId: buyerObjectId }).select("productId").lean(),
+      OrderModel.find({ buyerId: buyerObjectId, paymentStatus: "paid" })
+        .select("items.productId items.productName items.thumbnail")
+        .lean(),
+      getBlockedSellerIds(),
+    ]);
 
+  // Include admin-removed reviews so buyers cannot hit a 409 trying to re-review the same product
   const reviewedIds = new Set<string>(
-    reviews.map((rev) => {
-      const ref: unknown = rev.productId;
-      if (
-        typeof ref === "object" &&
-        ref !== null &&
-        "_id" in ref &&
-        (ref as { _id?: { toString(): string } })._id
-      ) {
-        return (ref as { _id: { toString(): string } })._id.toString();
-      }
-      return String(ref);
-    })
+    allBuyerReviews.map((rev) => rev.productId.toString())
   );
 
   const eligibleMap = new Map<
@@ -247,9 +245,30 @@ export async function getBuyerReviewsAndEligibleProducts(buyerId: string) {
     }
   }
 
+  const candidateIds = Array.from(eligibleMap.keys()).map((id) =>
+    toObjectId(id, "productId")
+  );
+  const approvedProducts =
+    candidateIds.length > 0
+      ? await ProductModel.find({
+          _id: { $in: candidateIds },
+          status: "approved",
+          ...(blockedSellerIds.length > 0
+            ? { sellerId: { $nin: blockedSellerIds } }
+            : {}),
+        })
+          .select("_id")
+          .lean()
+      : [];
+  const approvedIdSet = new Set(
+    approvedProducts.map((prod) => prod._id.toString())
+  );
+
   return {
     reviews,
-    eligibleProducts: Array.from(eligibleMap.values()),
+    eligibleProducts: Array.from(eligibleMap.values()).filter((item) =>
+      approvedIdSet.has(item.productId)
+    ),
   };
 }
 
@@ -268,7 +287,11 @@ export async function getBuyerWishlist(buyerId: string) {
       select: "-fileStorageKey -rejectionReason -__v",
       populate: [
         { path: "categoryId", select: "name slug" },
-        { path: "sellerId", select: "name image sellerApplication.storeName" },
+        {
+          path: "sellerId",
+          select:
+            "name image sellerApplication.storeName sellerVerification.status",
+        },
       ],
     })
     .lean();
@@ -277,5 +300,5 @@ export async function getBuyerWishlist(buyerId: string) {
     throw new AppError(404, "User not found");
   }
 
-  return user.wishlist;
+  return user.wishlist ?? [];
 }

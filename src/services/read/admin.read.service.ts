@@ -74,6 +74,7 @@ export async function getAdminSellerApplications(
   status?: Exclude<SellerApplicationStatus, "none">
 ) {
   const filter: QueryFilter<IUser> = {
+    ...(status === "pending" ? { role: "buyer" } : {}),
     "sellerApplication.status": status ?? {
       $in: ["pending", "approved", "rejected"],
     },

@@ -41,6 +41,10 @@ const productSchema = new Schema<IProduct>(
       required: true,
       select: false,
     },
+    pendingFileStorageKey: {
+      type: String,
+      select: false,
+    },
     fileType: { type: String, required: true, trim: true, uppercase: true },
     fileSize: { type: String, required: true, trim: true },
     regularPrice: { type: Number, required: true, min: 0 },

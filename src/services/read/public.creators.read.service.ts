@@ -18,7 +18,11 @@ export async function getFeaturedCreators(limit = 6) {
         _id: "$sellerId",
         publishedProducts: { $sum: 1 },
         totalSales: { $sum: "$totalSales" },
-        avgRating: { $avg: "$averageRating" },
+        avgRating: {
+          $avg: {
+            $cond: [{ $gt: ["$reviewCount", 0] }, "$averageRating", null],
+          },
+        },
       },
     },
     { $sort: { totalSales: -1, publishedProducts: -1 } },
@@ -49,7 +53,7 @@ export async function getFeaturedCreators(limit = 6) {
         },
         publishedProducts: 1,
         totalSales: 1,
-        averageRating: { $round: ["$avgRating", 1] },
+        averageRating: { $ifNull: [{ $round: ["$avgRating", 1] }, 0] },
       },
     },
   ]);
@@ -79,6 +83,10 @@ export async function getPublicCreatorProfile(sellerId: string) {
     .sort({ totalSales: -1, createdAt: -1 })
     .limit(50)
     .populate("categoryId", "name slug")
+    .populate(
+      "sellerId",
+      "name image sellerApplication.storeName sellerVerification.status"
+    )
     .lean();
 
   return { seller, products };

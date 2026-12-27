@@ -15,8 +15,10 @@ function isPrivateOrLocalHost(hostname: string): boolean {
     lower.endsWith(".localhost") ||
     lower.endsWith(".local") ||
     lower.endsWith(".internal") ||
+    lower === "::" ||
     lower === "::1" ||
     lower === "0:0:0:0:0:0:0:1" ||
+    lower.startsWith("::ffff:") ||
     lower.startsWith("fe80:") ||
     lower.startsWith("fc") ||
     lower.startsWith("fd")
@@ -103,6 +105,9 @@ const tagsArraySchema = z.preprocess(
 
 const MAX_PRODUCT_PRICE = 100_000;
 
+const emptyStringToUndefined = (val: unknown): unknown =>
+  typeof val === "string" && val.trim() === "" ? undefined : val;
+
 export const idParamSchema = z.object({
   id: objectIdSchema,
 });
@@ -134,9 +139,18 @@ export const exploreProductsQuerySchema = z
   .object({
     q: z.string().trim().max(120).optional(),
     category: z.string().trim().max(80).optional(),
-    minPrice: z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional(),
-    maxPrice: z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional(),
-    minRating: z.coerce.number().finite().min(0).max(5).optional(),
+    minPrice: z.preprocess(
+      emptyStringToUndefined,
+      z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional()
+    ),
+    maxPrice: z.preprocess(
+      emptyStringToUndefined,
+      z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional()
+    ),
+    minRating: z.preprocess(
+      emptyStringToUndefined,
+      z.coerce.number().finite().min(0).max(5).optional()
+    ),
     fileType: z.string().trim().max(20).optional(),
     sort: z
       .enum(["price_asc", "price_desc", "newest", "best_selling"])
@@ -161,7 +175,10 @@ export const sellerProductsQuerySchema = paginationQuerySchema.extend({
 
 export const sellerReviewsQuerySchema = z.object({
   productId: objectIdSchema.optional(),
-  rating: z.coerce.number().int().min(1).max(5).optional(),
+  rating: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce.number().int().min(1).max(5).optional()
+  ),
 });
 
 export const adminUsersQuerySchema = paginationQuerySchema.extend({
@@ -289,8 +306,19 @@ export const createProductBodySchema = z.object({
     .positive("Regular price must be positive")
     .max(MAX_PRODUCT_PRICE, `Price cannot exceed ${MAX_PRODUCT_PRICE}`),
   discountPrice: z.preprocess(
-    (val) => (val === "" || val === undefined || val === null ? undefined : val),
-    z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE).optional()
+    (val) =>
+      val === "" ||
+      (typeof val === "string" && val.trim() === "") ||
+      val === undefined ||
+      val === null
+        ? undefined
+        : val,
+    z.coerce
+      .number()
+      .finite()
+      .positive("Discount price must be greater than 0")
+      .max(MAX_PRODUCT_PRICE)
+      .optional()
   ),
   tags: tagsArraySchema.default([]),
 });
@@ -311,9 +339,12 @@ export const updateProductBodySchema = z.object({
     .max(MAX_PRODUCT_PRICE)
     .optional(),
   discountPrice: z.preprocess(
-    (val) => (val === "" ? null : val),
+    (val) => (typeof val === "string" && val.trim() === "" ? null : val),
     z
-      .union([z.coerce.number().finite().min(0).max(MAX_PRODUCT_PRICE), z.null()])
+      .union([
+        z.null(),
+        z.coerce.number().finite().positive().max(MAX_PRODUCT_PRICE),
+      ])
       .optional()
   ),
   tags: tagsArraySchema.optional(),

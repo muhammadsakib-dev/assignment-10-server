@@ -33,6 +33,23 @@ export function buildPaginationMeta(
   };
 }
 
+export function slugifyCategoryName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (!slug) {
+    throw new AppError(
+      400,
+      "Category name must contain at least one alphanumeric character"
+    );
+  }
+  return slug;
+}
+
 export function generateUniqueSlug(title: string): string {
   const base = title
     .toLowerCase()
@@ -63,7 +80,7 @@ export function calculateItemPricing(
 ): ItemPricingSplit {
   const hasValidDiscount =
     typeof discountPrice === "number" &&
-    discountPrice >= 0 &&
+    discountPrice > 0 &&
     discountPrice < regularPrice;
   const effectivePrice = hasValidDiscount ? discountPrice : regularPrice;
   const discountAmount = roundCurrency(regularPrice - effectivePrice);

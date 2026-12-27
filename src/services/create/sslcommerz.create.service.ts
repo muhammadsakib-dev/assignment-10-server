@@ -167,6 +167,18 @@ async function verifyAndFinalizeSslcommerzPayload(
     };
   }
 
+  if (order.paymentGateway !== "sslcommerz") {
+    logger.warn(
+      { orderNumber: order.orderNumber, gateway: order.paymentGateway },
+      "Rejected SSLCommerz validation callback for non-SSLCommerz order"
+    );
+    return {
+      ok: false,
+      orderNumber: order.orderNumber,
+      reason: "validation_failed",
+    };
+  }
+
   if (order.paymentStatus === "paid") {
     return { ok: true, orderNumber: order.orderNumber };
   }
@@ -194,7 +206,7 @@ async function verifyAndFinalizeSslcommerzPayload(
   const actualCurrency = (
     validated.currency_type?.trim() ||
     validated.currency?.trim() ||
-    "BDT"
+    ""
   ).toUpperCase();
 
   const expectedAmount =
@@ -207,14 +219,14 @@ async function verifyAndFinalizeSslcommerzPayload(
   const amountMatches =
     Number.isFinite(actualAmount) &&
     Math.abs(actualAmount - expectedAmount) <= 0.05;
-  const valueAMatches =
-    !validated.value_a?.trim() ||
-    validated.value_a.trim() === order._id.toString();
+  const valueAMatches = validated.value_a?.trim() === order._id.toString();
+  const valueBMatches = validated.value_b?.trim() === order.buyerId.toString();
 
   if (
     !isStatusValid ||
     !tranMatches ||
     !valueAMatches ||
+    !valueBMatches ||
     actualCurrency !== expectedCurrency ||
     !amountMatches
   ) {
@@ -224,6 +236,7 @@ async function verifyAndFinalizeSslcommerzPayload(
         status,
         tranMatches,
         valueAMatches,
+        valueBMatches,
         expectedCurrency,
         actualCurrency,
         expectedAmount,

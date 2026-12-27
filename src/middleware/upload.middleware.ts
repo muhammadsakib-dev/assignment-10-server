@@ -132,7 +132,7 @@ function matchesBinarySignature(ext: string, buffer: Buffer): boolean | null {
 }
 
 const UNSAFE_SVG_PATTERN =
-  /<script\b|<\/script\b|<foreignobject\b|<iframe\b|<object\b|<embed\b|<applet\b|<meta\b|<link\b|<base\b|<animate\b|<set\b|<handler\b|<!entity\b|<!doctype[^>]*\[|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg)|\bon[a-z]+\s*=|(?:xlink:)?href\s*=\s*["']?\s*(?:javascript:|vbscript:|data\s*:\s*text|https?:)/i;
+  /<(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet|meta|link|base|animate|set|handler|style)\b|<\/(?:[a-z0-9_-]+:)?script\b|<!entity\b|<!doctype[^>]*\[|&#|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg|application\/)|\bon[a-z]+\s*=|(?:xlink:)?href\s*=\s*["']?\s*(?:javascript:|vbscript:|data\s*:\s*(?:text|application)|https?:|\/\/)/i;
 
 function isValidSafeTextAsset(ext: string, text: string): boolean {
   if (text.includes("\0")) return false;

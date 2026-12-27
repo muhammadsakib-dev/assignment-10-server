@@ -4,8 +4,8 @@ The standalone **Express 5 + TypeScript + MongoDB/Mongoose** REST API powering *
 
 | Resource | Link |
 |---|---|
-| **Live API URL** | `https://your-pixelmart-api.onrender.com` *(update after Render deploy)* |
-| **Live Frontend URL** | `https://your-pixelmart-client.vercel.app` *(update after Vercel deploy)* |
+| **Live API URL** | [https://assignment-10-server-chi-sage.vercel.app](https://assignment-10-server-chi-sage.vercel.app) |
+| **Live Frontend URL** | [https://assignment-10-client-sigma.vercel.app](https://assignment-10-client-sigma.vercel.app) |
 | **Server Repository** | [muhammadsakib-dev/assignment-10-server](https://github.com/muhammadsakib-dev/assignment-10-server) |
 | **Client Repository** | [muhammadsakib-dev/assignment-10-client](https://github.com/muhammadsakib-dev/assignment-10-client) |
 
@@ -51,7 +51,7 @@ This repository runs independently from the Next.js frontend client and acts as 
 | `categories` | Active marketplace asset categories | `slug` (unique), `isActive` |
 | `products` | Digital asset metadata, pricing, private `fileStorageKey`, moderation `status`, stats | Text search index, `(status, categoryId, regularPrice)`, `(status, totalSales)`, `(status, createdAt)`, `(status, averageRating)`, `(status, fileType)`, `(sellerId, status)` |
 | `orders` | Order items, pricing/discount snapshot, 90/10 commission split, `paymentStatus` | `(buyerId, createdAt)`, `buyerEmail`, `(items.sellerId, paymentStatus, createdAt)`, `(paymentStatus, orderStatus, createdAt)`, sparse `stripeSessionId` |
-| `payments` | Verified Stripe payment records (no gateway secrets stored) | `orderId`, `(buyerId, createdAt)`, `(status, createdAt)` |
+| `payments` | Verified Stripe and SSLCommerz payment records (no gateway secrets stored) | `orderId`, `(buyerId, createdAt)`, `(status, createdAt)` |
 | `reviews` | Verified purchaser reviews (1 per buyer per product) & moderation state | Unique `(productId, buyerId)`, `(productId, isRemoved, createdAt)`, `(sellerId, isRemoved, rating)`, `(buyerId, createdAt)` |
 | `private_assets` *(GridFS)* | Durable binary storage bucket for Seller-uploaded digital product deliverables | GridFS `filename` / `uploadDate` |
 
@@ -190,9 +190,9 @@ Create `server/.env` using the minimal production-ready set below. During local 
 
 ```env
 # Core (Required)
-CLIENT_URL=https://your-pixelmart-client.vercel.app
-SERVER_URL=https://your-pixelmart-api.onrender.com
-MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/<database>?retryWrites=true&w=majority
+CLIENT_URL=https://assignment-10-client-sigma.vercel.app
+SERVER_URL=https://assignment-10-server-chi-sage.vercel.app
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/pixelmart?retryWrites=true&w=majority
 BETTER_AUTH_SECRET=your_better_auth_secret_min_32_chars_matching_client
 
 # Integrations (Optional until enabled)

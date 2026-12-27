@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { AppError } from "../../middleware/error.middleware.js";
 import { ProductModel, UserModel } from "../../models/index.js";
 import type {
@@ -142,8 +143,9 @@ export async function adminChangeUserStatus(
     await assertNotLastActiveAdmin(targetUserId);
   }
 
+  const targetObjectId = toObjectId(targetUserId, "userId");
   const updated = await UserModel.findByIdAndUpdate(
-    toObjectId(targetUserId, "userId"),
+    targetObjectId,
     { $set: { accountStatus: newStatus } },
     { new: true, runValidators: true }
   )
@@ -152,6 +154,12 @@ export async function adminChangeUserStatus(
 
   if (!updated) {
     throw new AppError(404, "User not found");
+  }
+
+  if (newStatus === "blocked" && mongoose.connection.db) {
+    await mongoose.connection.db
+      .collection("session")
+      .deleteMany({ userId: { $in: [targetObjectId, targetUserId] } });
   }
 
   invalidateBlockedSellersCache();
@@ -172,6 +180,13 @@ export async function adminReviewSellerApplication(
     throw new AppError(
       400,
       "Cannot review or approve a seller application for a blocked user"
+    );
+  }
+
+  if (user.role !== "buyer") {
+    throw new AppError(
+      400,
+      "Only Buyer accounts can have seller applications reviewed"
     );
   }
 

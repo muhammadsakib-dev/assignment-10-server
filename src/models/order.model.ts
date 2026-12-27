@@ -76,6 +76,7 @@ const orderSchema = new Schema<IOrder>(
 orderSchema.index({ buyerId: 1, createdAt: -1 });
 orderSchema.index({ buyerEmail: 1 });
 orderSchema.index({ "items.sellerId": 1, paymentStatus: 1, createdAt: -1 });
+orderSchema.index({ "items.productId": 1, paymentStatus: 1 });
 orderSchema.index({ paymentStatus: 1, orderStatus: 1, createdAt: -1 });
 orderSchema.index({ stripeSessionId: 1 }, { sparse: true });
 

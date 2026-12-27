@@ -50,8 +50,9 @@ export async function getAdminOverview() {
           revenue: { $sum: "$totalAmount" },
         },
       },
-      { $sort: { "_id.year": 1, "_id.month": 1 } },
+      { $sort: { "_id.year": -1, "_id.month": -1 } },
       { $limit: 12 },
+      { $sort: { "_id.year": 1, "_id.month": 1 } },
       {
         $project: {
           _id: 0,
@@ -83,8 +84,9 @@ export async function getAdminOverview() {
           registrations: { $sum: 1 },
         },
       },
-      { $sort: { "_id.year": 1, "_id.month": 1 } },
+      { $sort: { "_id.year": -1, "_id.month": -1 } },
       { $limit: 12 },
+      { $sort: { "_id.year": 1, "_id.month": 1 } },
       {
         $project: {
           _id: 0,

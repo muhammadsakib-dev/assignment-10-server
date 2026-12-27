@@ -2,7 +2,6 @@ import type { Server } from "node:http";
 import app from "./app.js";
 import { connectDatabase, disconnectDatabase } from "./config/db.js";
 import {
-  ALLOWED_ORIGINS,
   env,
   isGeminiConfigured,
   isServerlessRuntime,
@@ -21,21 +20,6 @@ async function startServer(): Promise<void> {
   await connectDatabase();
 
   httpServer = app.listen(env.PORT, () => {
-    const hasNonLocalOrigin = ALLOWED_ORIGINS.some((origin) => {
-      try {
-        const host = new URL(origin).hostname;
-        return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
-      } catch {
-        return false;
-      }
-    });
-    if (env.NODE_ENV !== "production" && hasNonLocalOrigin) {
-      logger.warn(
-        { env: env.NODE_ENV },
-        "Non-local CLIENT_URL detected while NODE_ENV is not production; ensure NODE_ENV=production in live deployments"
-      );
-    }
-
     logger.info(
       {
         port: env.PORT,
@@ -54,34 +38,42 @@ async function startServer(): Promise<void> {
   });
 }
 
-async function shutdown(signal: string): Promise<void> {
+async function shutdown(signal: string, exitCode = 0): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
 
-  logger.info({ signal }, "Graceful shutdown initiated");
+  logger.info({ signal, exitCode }, "Graceful shutdown initiated");
+
+  const forceExitTimer = setTimeout(() => {
+    logger.warn({ signal }, "Forced shutdown after timeout");
+    process.exit(exitCode);
+  }, 10_000);
+  forceExitTimer.unref();
 
   if (httpServer) {
+    httpServer.closeAllConnections?.();
     await new Promise<void>((resolve) => {
       httpServer?.close(() => resolve());
     });
   }
 
   await disconnectDatabase();
-  process.exit(0);
+  clearTimeout(forceExitTimer);
+  process.exit(exitCode);
 }
 
 if (!isServerlessRuntime) {
   process.on("SIGINT", () => {
-    void shutdown("SIGINT");
+    void shutdown("SIGINT", 0);
   });
 
   process.on("SIGTERM", () => {
-    void shutdown("SIGTERM");
+    void shutdown("SIGTERM", 0);
   });
 
   process.on("unhandledRejection", (reason: unknown) => {
     logger.error({ reason }, "Unhandled promise rejection");
-    void shutdown("unhandledRejection");
+    void shutdown("unhandledRejection", 1);
   });
 
   startServer().catch((err: unknown) => {

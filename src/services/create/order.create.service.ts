@@ -189,7 +189,23 @@ export async function verifyStripePaymentSession(
   sessionId: string
 ) {
   const stripe = getStripeClient();
-  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  let session: Stripe.Checkout.Session;
+  try {
+    session = await stripe.checkout.sessions.retrieve(sessionId);
+  } catch (err: unknown) {
+    const stripeErr = err as { statusCode?: number; type?: string };
+    if (
+      stripeErr?.statusCode === 404 ||
+      stripeErr?.type === "StripeInvalidRequestError"
+    ) {
+      throw new AppError(404, "Payment session not found");
+    }
+    logger.error({ err, sessionId }, "Failed to retrieve Stripe session");
+    throw new AppError(
+      502,
+      "Unable to verify payment session with Stripe right now."
+    );
+  }
 
   const orderId = session.metadata?.orderId;
   if (!orderId || session.metadata?.buyerId !== buyerId) {

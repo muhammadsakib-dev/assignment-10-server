@@ -1,7 +1,11 @@
 import { AppError } from "../../middleware/error.middleware.js";
 import { CategoryModel, ProductModel } from "../../models/index.js";
 import type { CreateProductInput } from "../../types/index.js";
-import { generateUniqueSlug, toObjectId } from "../helper.js";
+import {
+  generateUniqueSlug,
+  slugifyCategoryName,
+  toObjectId,
+} from "../helper.js";
 
 export async function createSellerProduct(
   sellerId: string,
@@ -55,11 +59,7 @@ export async function createAdminCategory(input: {
   name: string;
   description?: string;
 }) {
-  const slug = input.name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9\s-]/g, "")
-    .replace(/\s+/g, "-");
+  const slug = slugifyCategoryName(input.name);
 
   const existing = await CategoryModel.findOne({ slug }).lean();
   if (existing) {

@@ -32,7 +32,7 @@ Implemented in [auth.middleware.ts](../src/middleware/auth.middleware.ts):
      - Next.js runs Better Auth (`client/src/lib/auth.ts`) with the MongoDB Adapter (`user.modelName: "users"`), `jwt()` plugin (`EdDSA` / `Ed25519`, `issuer: BETTER_AUTH_URL`, `audience: "pixelmart-api"`, `15m` TTL), and `nextCookies()`.
      - Browser API requests call the same-origin Next.js proxy (`client/src/app/api/v1/[...path]/route.ts`), which mints a fresh signed JWT on the server via `auth.api.getToken({ headers })` and sends `Authorization: Bearer <jwt>` to `API_URL` (keeping `API_URL` private on the server without `NEXT_PUBLIC_`).
      - Server Components call Express directly via `client/src/lib/server-api.ts` with `Authorization: Bearer <jwt>`.
-     - Next.js 16 `client/src/proxy.ts` guards `/dashboard/*`, `/checkout`, `/profile`, and `/become-a-seller` optimistically via `HttpOnly` session cookies so reloads never redirect logged-in users to `/login`.
+     - Next.js 16 `client/src/proxy.ts` guards `/dashboard/*`, `/checkout`, `/payment`, `/payment/success`, and `/profile` optimistically via `HttpOnly` session cookies so reloads never redirect logged-in users to `/login`.
    - **CSRF Protection for Cookie-Based Mutations:** When authentication arrives via session cookie on state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`), `verifyToken` enforces that the request `Origin` (or `Referer` origin) matches `ALLOWED_ORIGINS`, blocking cross-site forged requests with **`403 Forbidden`**.
    - **JWT Path (3 dot-separated segments):**
      - `BETTER_AUTH_URL` is normalized by stripping trailing slashes before constructing both the remote JWKS URL and the expected `issuer` claim.

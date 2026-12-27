@@ -211,12 +211,12 @@ export async function exploreApprovedProducts(
 
   const sortStage: Record<string, 1 | -1> =
     filter.sort === "price_asc"
-      ? { effectivePrice: 1, createdAt: -1 }
+      ? { effectivePrice: 1, createdAt: -1, _id: -1 }
       : filter.sort === "price_desc"
-        ? { effectivePrice: -1, createdAt: -1 }
+        ? { effectivePrice: -1, createdAt: -1, _id: -1 }
         : filter.sort === "best_selling"
-          ? { totalSales: -1, averageRating: -1 }
-          : { createdAt: -1 };
+          ? { totalSales: -1, averageRating: -1, _id: -1 }
+          : { createdAt: -1, _id: -1 };
 
   const skip = (filter.page - 1) * filter.limit;
 

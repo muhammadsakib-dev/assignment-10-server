@@ -60,7 +60,6 @@ function buildSeededDeliverableFallback(params: {
     `Asset: ${params.productName}`,
     `Slug: ${params.productSlug}`,
     `Format: ${params.fileType}`,
-    `Storage Key: ${params.fileStorageKey}`,
     "License: Verified single-buyer PixelMart marketplace download.",
     "Note: This demo deliverable manifest was served because the original local stub file is not present on this deployment host.",
   ].join("\n");
@@ -226,6 +225,7 @@ export async function streamAuthorizedPrivateFile(
           );
         }
       );
+      res.setHeader("Content-Type", inferContentType(safeKey));
       await new Promise<void>((resolve, reject) => {
         res.download(localPath, safeDownloadName, (err) => {
           if (err && !res.headersSent) {

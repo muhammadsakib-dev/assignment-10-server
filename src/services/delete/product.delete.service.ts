@@ -12,7 +12,9 @@ async function safelyRemoveOrArchiveProduct(
     ? { _id: productObjectId, sellerId: toObjectId(sellerId, "sellerId") }
     : { _id: productObjectId };
 
-  const product = await ProductModel.findOne(query).select("+fileStorageKey");
+  const product = await ProductModel.findOne(query).select(
+    "+fileStorageKey +pendingFileStorageKey"
+  );
   if (!product) {
     throw new AppError(
       404,
@@ -22,23 +24,34 @@ async function safelyRemoveOrArchiveProduct(
     );
   }
 
-  const paidOrderCount = await OrderModel.countDocuments({
-    paymentStatus: "paid",
-    "items.productId": productObjectId,
-  });
+  const hasActiveOrPaidOrders = Boolean(
+    await OrderModel.exists({
+      paymentStatus: { $in: ["paid", "pending"] },
+      "items.productId": productObjectId,
+    })
+  );
 
-  // Preserve download access for existing verified buyers by archiving sold products
-  if (paidOrderCount > 0) {
+  // Preserve download access for existing verified buyers or in-flight checkouts by archiving
+  if (hasActiveOrPaidOrders) {
+    const pendingKey = product.pendingFileStorageKey;
     product.status = "archived";
+    product.pendingFileStorageKey = undefined;
     await product.save();
+    if (pendingKey) {
+      await deletePrivateFile(pendingKey);
+    }
     return { action: "archived", productId };
   }
 
   const fileKey = product.fileStorageKey;
+  const pendingKey = product.pendingFileStorageKey;
   await ProductModel.deleteOne({ _id: productObjectId });
 
   if (fileKey) {
     await deletePrivateFile(fileKey);
+  }
+  if (pendingKey && pendingKey !== fileKey) {
+    await deletePrivateFile(pendingKey);
   }
 
   return { action: "deleted", productId };
