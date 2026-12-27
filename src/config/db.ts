@@ -2,6 +2,19 @@ import mongoose from "mongoose";
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 
+const DEFAULT_MONGODB_DB = "pixelmart";
+
+function resolveFallbackDbName(uri: string): string | undefined {
+  const withoutScheme = uri.replace(/^mongodb(?:\+srv)?:\/\//i, "");
+  const slashIndex = withoutScheme.indexOf("/");
+  if (slashIndex === -1) {
+    return DEFAULT_MONGODB_DB;
+  }
+  const afterSlash = withoutScheme.slice(slashIndex + 1);
+  const dbSegment = (afterSlash.split("?")[0] ?? "").trim();
+  return dbSegment.length > 0 ? undefined : DEFAULT_MONGODB_DB;
+}
+
 let listenersAttached = false;
 let pendingConnection: Promise<typeof mongoose> | null = null;
 
@@ -25,13 +38,15 @@ export async function connectDatabase(): Promise<void> {
   }
 
   if (!pendingConnection) {
+    const fallbackDbName = resolveFallbackDbName(env.MONGODB_URI);
     pendingConnection = mongoose
       .connect(env.MONGODB_URI, {
+        ...(fallbackDbName ? { dbName: fallbackDbName } : {}),
         maxPoolSize: 10,
         serverSelectionTimeoutMS: 10000,
       })
       .then((conn) => {
-        logger.info("Connected to MongoDB");
+        logger.info({ database: conn.connection.name }, "Connected to MongoDB");
         return conn;
       })
       .catch((err: unknown) => {
