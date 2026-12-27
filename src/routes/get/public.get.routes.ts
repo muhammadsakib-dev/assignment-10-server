@@ -34,6 +34,17 @@ import {
 
 const router = Router();
 
+router.get("/", (_req, res) => {
+  res.json({
+    success: true,
+    data: {
+      name: "PixelMart API",
+      status: "running",
+      health: "/api/health",
+    },
+  });
+});
+
 router.get("/health", (_req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
   res.status(dbReady ? 200 : 503).json({

@@ -124,6 +124,10 @@ export function createApp(): express.Express {
 
   // Ensure MongoDB is connected on serverless cold starts before API routes execute
   app.use("/api", async (req, _res, next) => {
+    if (req.path === "/") {
+      next();
+      return;
+    }
     try {
       await connectDatabase();
     } catch (err: unknown) {
