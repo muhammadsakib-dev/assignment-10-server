@@ -2,9 +2,13 @@ import type { Server } from "node:http";
 import { createApp } from "./app.js";
 import { connectDatabase, disconnectDatabase } from "./config/db.js";
 import {
+  ALLOWED_ORIGINS,
   env,
   isGeminiConfigured,
+  isSslcommerzConfigured,
   isStripeConfigured,
+  isStripeWebhookConfigured,
+  sslcommerzMode,
   stripeMode,
 } from "./config/env.js";
 import { logger } from "./config/logger.js";
@@ -17,11 +21,32 @@ async function startServer(): Promise<void> {
 
   const app = createApp();
   httpServer = app.listen(env.PORT, () => {
+    const hasNonLocalOrigin = ALLOWED_ORIGINS.some((origin) => {
+      try {
+        const host = new URL(origin).hostname;
+        return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
+      } catch {
+        return false;
+      }
+    });
+    if (env.NODE_ENV !== "production" && hasNonLocalOrigin) {
+      logger.warn(
+        { env: env.NODE_ENV },
+        "Non-local CLIENT_URL detected while NODE_ENV is not production; ensure NODE_ENV=production in live deployments"
+      );
+    }
+
     logger.info(
       {
         port: env.PORT,
         env: env.NODE_ENV,
-        payment: isStripeConfigured ? `configured (${stripeMode})` : "not_configured",
+        stripe: isStripeConfigured ? `configured (${stripeMode})` : "not_configured",
+        stripeWebhook: isStripeWebhookConfigured
+          ? "configured"
+          : "not_configured",
+        sslcommerz: isSslcommerzConfigured
+          ? `configured (${sslcommerzMode})`
+          : "not_configured",
         ai: isGeminiConfigured ? "configured" : "not_configured",
       },
       "PixelMart API server is listening"

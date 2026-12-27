@@ -4,6 +4,7 @@ import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   getAuthenticatedUserProfile,
   getBuyerOrderById,
+  getBuyerOrderByNumber,
   getBuyerOrders,
   getBuyerOverview,
   getBuyerReviewsAndEligibleProducts,
@@ -15,6 +16,7 @@ import type { AuthenticatedRequest, PaginationParams } from "../../types/index.j
 import {
   orderDownloadParamSchema,
   orderIdParamSchema,
+  orderNumberParamSchema,
   paginationQuerySchema,
 } from "../schemas.js";
 
@@ -53,6 +55,20 @@ router.get(
     const { page, limit } = res.locals.validatedQuery as PaginationParams;
     const { items, meta } = await getBuyerOrders(req.user!.id, page, limit);
     res.json({ success: true, data: items, meta });
+  }
+);
+
+router.get(
+  "/buyer/orders/by-number/:orderNumber",
+  verifyToken,
+  verifyBuyer,
+  validateRequest({ params: orderNumberParamSchema }),
+  async (req: AuthenticatedRequest, res) => {
+    const { orderNumber } = res.locals.validatedParams as {
+      orderNumber: string;
+    };
+    const order = await getBuyerOrderByNumber(req.user!.id, orderNumber);
+    res.json({ success: true, data: order });
   }
 );
 

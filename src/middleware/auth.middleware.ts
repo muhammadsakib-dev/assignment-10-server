@@ -17,7 +17,6 @@ import { AppError } from "./error.middleware.js";
 const normalizedAuthUrl = env.BETTER_AUTH_URL.replace(/\/+$/, "");
 const jwksUrl = new URL("/api/auth/jwks", `${normalizedAuthUrl}/`);
 const remoteJwks = createRemoteJWKSet(jwksUrl);
-const sharedSecretKey = new TextEncoder().encode(env.BETTER_AUTH_SECRET);
 
 const ASYMMETRIC_JWT_ALGS = ["EdDSA", "ES256", "RS256"];
 const JWT_AUDIENCE = "pixelmart-api";
@@ -243,25 +242,12 @@ async function verifyJwtToken(token: string): Promise<VerifiedIdentity> {
     }
 
     // Resilient fallback: verify directly against Better Auth's shared MongoDB "jwks" collection
-    // so cold-start HTTP timeouts between Vercel and Render never cause false 401 errors
+    // so cold-start HTTP timeouts between Vercel and Render never cause false 401 errors.
+    // Strictly asymmetric verification only (no symmetric HS256 fallback).
     try {
       return await verifyJwtWithMongoJwks(token);
     } catch (mongoJwksError: unknown) {
       if (mongoJwksError instanceof joseErrors.JWTExpired) {
-        throw new AppError(401, "Authentication token has expired");
-      }
-    }
-
-    // Symmetric HS256 fallback strictly pinned to HS256, issuer, and audience
-    try {
-      const { payload } = await jwtVerify(token, sharedSecretKey, {
-        issuer: normalizedAuthUrl,
-        audience: JWT_AUDIENCE,
-        algorithms: ["HS256"],
-      });
-      return extractIdentityFromPayload(payload);
-    } catch (secretError: unknown) {
-      if (secretError instanceof joseErrors.JWTExpired) {
         throw new AppError(401, "Authentication token has expired");
       }
       throw new AppError(401, "Invalid authentication token");
@@ -273,20 +259,20 @@ async function verifyBetterAuthSession(
   rawSessionToken: string
 ): Promise<VerifiedIdentity> {
   const dotIndex = rawSessionToken.indexOf(".");
-  let lookupToken = rawSessionToken;
-
-  if (dotIndex !== -1) {
-    const tokenPart = rawSessionToken.slice(0, dotIndex);
-    const sigPart = rawSessionToken.slice(dotIndex + 1);
-    if (
-      !tokenPart ||
-      !sigPart ||
-      !verifyBetterAuthCookieSignature(tokenPart, sigPart)
-    ) {
-      throw new AppError(401, "Invalid session cookie signature");
-    }
-    lookupToken = tokenPart;
+  if (dotIndex === -1) {
+    throw new AppError(401, "Invalid session cookie signature");
   }
+
+  const tokenPart = rawSessionToken.slice(0, dotIndex);
+  const sigPart = rawSessionToken.slice(dotIndex + 1);
+  if (
+    !tokenPart ||
+    !sigPart ||
+    !verifyBetterAuthCookieSignature(tokenPart, sigPart)
+  ) {
+    throw new AppError(401, "Invalid session cookie signature");
+  }
+  const lookupToken = tokenPart;
 
   const db = mongoose.connection.db;
   if (!db) {
@@ -323,14 +309,17 @@ export async function verifyToken(
     return;
   }
 
-  if (extracted.source === "cookie") {
+  let identity: VerifiedIdentity;
+  if (extracted.source === "bearer") {
+    if (extracted.token.split(".").length !== 3) {
+      next(new AppError(401, "Invalid authentication token"));
+      return;
+    }
+    identity = await verifyJwtToken(extracted.token);
+  } else {
     assertValidCookieOrigin(req);
+    identity = await verifyBetterAuthSession(extracted.token);
   }
-
-  const isJwtFormat = extracted.token.split(".").length === 3;
-  const identity = isJwtFormat
-    ? await verifyJwtToken(extracted.token)
-    : await verifyBetterAuthSession(extracted.token);
 
   if (!identity.userId && !identity.email) {
     next(new AppError(401, "Unable to identify user from token"));

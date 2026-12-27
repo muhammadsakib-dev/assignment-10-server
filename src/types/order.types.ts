@@ -29,6 +29,9 @@ export interface IOrder {
   totalAmount: number;
   paymentStatus: PaymentStatus;
   orderStatus: OrderStatus;
+  paymentGateway?: PaymentGateway;
+  gatewayAmount?: number;
+  gatewayCurrency?: string;
   transactionId?: string;
   stripeSessionId?: string;
   paidAt?: Date;
@@ -59,4 +62,5 @@ export interface CheckoutInput {
   items: Array<{
     productId: string;
   }>;
+  gateway?: PaymentGateway;
 }

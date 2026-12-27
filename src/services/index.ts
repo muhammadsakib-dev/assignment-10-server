@@ -8,6 +8,7 @@ export * from "./read/admin.overview.read.service.js";
 export * from "./read/admin.read.service.js";
 export * from "./create/product.create.service.js";
 export * from "./create/order.create.service.js";
+export * from "./create/sslcommerz.create.service.js";
 export * from "./create/review.create.service.js";
 export * from "./create/sellerApplication.create.service.js";
 export * from "./create/ai.create.service.js";

@@ -3,9 +3,12 @@ import mongoose from "mongoose";
 import {
   env,
   isGeminiConfigured,
+  isSslcommerzConfigured,
   isStripeConfigured,
+  sslcommerzMode,
   stripeMode,
 } from "../../config/env.js";
+import { verifyToken } from "../../middleware/auth.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   exploreApprovedProducts,
@@ -17,6 +20,9 @@ import {
   getPublicProductById,
   getRecentProducts,
   getTrendingProducts,
+  handleSslcommerzCancelCallback,
+  handleSslcommerzFailCallback,
+  handleSslcommerzSuccessCallback,
   listActiveCategories,
 } from "../../services/index.js";
 import type { ProductFilterQuery } from "../../types/index.js";
@@ -38,8 +44,11 @@ router.get("/health", (_req, res) => {
       ...(env.NODE_ENV !== "production"
         ? {
             integrations: {
-              payment: isStripeConfigured
+              stripe: isStripeConfigured
                 ? `configured (${stripeMode})`
+                : "not_configured",
+              sslcommerz: isSslcommerzConfigured
+                ? `configured (${sslcommerzMode})`
                 : "not_configured",
               ai: isGeminiConfigured ? "configured" : "not_configured",
             },
@@ -48,6 +57,52 @@ router.get("/health", (_req, res) => {
       timestamp: new Date().toISOString(),
     },
   });
+});
+
+router.get("/payments/gateways", verifyToken, (_req, res) => {
+  res.json({
+    success: true,
+    data: {
+      stripe: {
+        enabled: isStripeConfigured,
+        mode: stripeMode,
+        currency: "USD",
+      },
+      sslcommerz: {
+        enabled: isSslcommerzConfigured,
+        mode: sslcommerzMode,
+        currency: "BDT",
+        usdToBdtRate: env.SSLCOMMERZ_USD_TO_BDT_RATE,
+      },
+    },
+  });
+});
+
+router.get("/payments/sslcommerz/success", async (req, res) => {
+  const { redirectUrl } = await handleSslcommerzSuccessCallback(
+    req.query as Record<string, unknown>
+  );
+  res.redirect(303, redirectUrl);
+});
+
+router.get("/payments/sslcommerz/fail", async (req, res) => {
+  const cbToken =
+    typeof req.query.cb_token === "string" ? req.query.cb_token : "";
+  const { redirectUrl } = await handleSslcommerzFailCallback(
+    req.query as Record<string, unknown>,
+    cbToken
+  );
+  res.redirect(303, redirectUrl);
+});
+
+router.get("/payments/sslcommerz/cancel", async (req, res) => {
+  const cbToken =
+    typeof req.query.cb_token === "string" ? req.query.cb_token : "";
+  const { redirectUrl } = await handleSslcommerzCancelCallback(
+    req.query as Record<string, unknown>,
+    cbToken
+  );
+  res.redirect(303, redirectUrl);
 });
 
 router.get("/categories", async (_req, res) => {

@@ -56,6 +56,13 @@ const orderSchema = new Schema<IOrder>(
       default: "pending",
       required: true,
     },
+    paymentGateway: {
+      type: String,
+      enum: ["stripe", "sslcommerz"],
+      default: "stripe",
+    },
+    gatewayAmount: { type: Number, min: 0 },
+    gatewayCurrency: { type: String, uppercase: true, trim: true },
     transactionId: { type: String, trim: true },
     stripeSessionId: { type: String, trim: true },
     paidAt: { type: Date },

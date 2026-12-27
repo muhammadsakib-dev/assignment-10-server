@@ -1,7 +1,10 @@
 import path from "node:path";
 import { Router } from "express";
 import { verifySeller, verifyToken } from "../../middleware/auth.middleware.js";
-import { createRateLimiter } from "../../middleware/rateLimit.middleware.js";
+import {
+  createRateLimiter,
+  keyByUserOrIp,
+} from "../../middleware/rateLimit.middleware.js";
 import {
   uploadDigitalProductFile,
   validateUploadedDigitalFile,
@@ -24,13 +27,14 @@ const productUpdateRateLimiter = createRateLimiter({
   windowMs: 10 * 60_000,
   maxRequests: 25,
   message: "Too many product update requests. Please wait a moment.",
+  keyGenerator: keyByUserOrIp,
 });
 
 router.patch(
   "/seller/products/:id",
-  productUpdateRateLimiter,
   verifyToken,
   verifySeller,
+  productUpdateRateLimiter,
   validateRequest({ params: idParamSchema }),
   uploadDigitalProductFile.single("file"),
   validateUploadedDigitalFile,

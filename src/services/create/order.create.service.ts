@@ -1,24 +1,17 @@
-import crypto from "node:crypto";
 import mongoose from "mongoose";
 import type Stripe from "stripe";
-import { env } from "../../config/env.js";
+import { env, isStripeWebhookConfigured } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { getStripeClient } from "../../config/stripe.js";
 import { AppError } from "../../middleware/error.middleware.js";
-import { OrderModel, PaymentModel, ProductModel } from "../../models/index.js";
-import type { CheckoutInput, IOrderItem } from "../../types/index.js";
+import { OrderModel } from "../../models/index.js";
+import type { CheckoutInput, PaymentStatus } from "../../types/index.js";
+import { roundCurrency, toObjectId } from "../helper.js";
 import {
-  calculateItemPricing,
-  getBlockedSellerIds,
-  roundCurrency,
-  toObjectId,
-} from "../helper.js";
-
-function generateOrderNumber(): string {
-  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const randomPart = crypto.randomBytes(3).toString("hex").toUpperCase();
-  return `PM-${datePart}-${randomPart}`;
-}
+  finalizePaidOrderAtomic,
+  prepareAndCreatePendingOrder,
+} from "./order.shared.js";
+import { initiateSslcommerzCheckout } from "./sslcommerz.create.service.js";
 
 function getSafeStripeProductImages(thumbnail: string): string[] {
   const trimmed = thumbnail.trim();
@@ -41,95 +34,13 @@ export async function initiateStripeCheckout(
   // Verify payment gateway availability BEFORE creating any Order document
   const stripe = getStripeClient();
 
-  const uniqueIds = Array.from(
-    new Set(input.items.map((item) => item.productId))
-  );
-  if (uniqueIds.length === 0) {
-    throw new AppError(400, "Cart cannot be empty");
-  }
-
-  const productObjectIds = uniqueIds.map((id) => toObjectId(id, "productId"));
-  const blockedSellerIds = await getBlockedSellerIds();
-
-  const products = await ProductModel.find({
-    _id: { $in: productObjectIds },
-    status: "approved",
-    ...(blockedSellerIds.length > 0
-      ? { sellerId: { $nin: blockedSellerIds } }
-      : {}),
-  }).lean();
-
-  if (products.length !== uniqueIds.length) {
-    throw new AppError(
-      400,
-      "One or more selected products are unavailable, not approved, or from a suspended seller"
-    );
-  }
-
-  const buyerObjectId = toObjectId(buyerId, "buyerId");
-
-  // Prevent Buyers from accidentally paying twice for digital assets they already own
-  const alreadyOwnedOrder = await OrderModel.exists({
-    buyerId: buyerObjectId,
-    paymentStatus: "paid",
-    "items.productId": { $in: productObjectIds },
-  });
-  if (alreadyOwnedOrder) {
-    throw new AppError(
-      409,
-      "You already own one or more products in your cart. Visit My Purchases to download them."
-    );
-  }
-
-  const orderItems: IOrderItem[] = [];
-  let subtotal = 0;
-  let totalDiscount = 0;
-  let totalAmount = 0;
-
-  for (const product of products) {
-    if (product.sellerId.toString() === buyerId) {
-      throw new AppError(400, "You cannot purchase your own digital product");
-    }
-
-    const pricing = calculateItemPricing(
-      product.regularPrice,
-      product.discountPrice
-    );
-
-    subtotal = roundCurrency(subtotal + product.regularPrice);
-    totalDiscount = roundCurrency(totalDiscount + pricing.discountAmount);
-    totalAmount = roundCurrency(totalAmount + pricing.effectivePrice);
-
-    orderItems.push({
-      productId: product._id,
-      sellerId: product.sellerId,
-      productName: product.name,
-      thumbnail: product.thumbnail,
-      regularPrice: product.regularPrice,
-      effectivePrice: pricing.effectivePrice,
-      quantity: 1,
-      grossSale: pricing.grossSale,
-      commission: pricing.commission,
-      netEarnings: pricing.netEarnings,
+  const { order, orderItems, subtotal, totalDiscount, totalAmount } =
+    await prepareAndCreatePendingOrder(buyerId, buyerEmail, input, {
+      paymentGateway: "stripe",
+      gatewayCurrency: "USD",
     });
-  }
 
-  if (totalAmount <= 0) {
-    throw new AppError(400, "Order total must be greater than zero");
-  }
-
-  const orderNumber = generateOrderNumber();
-  const order = await OrderModel.create({
-    orderNumber,
-    buyerId: buyerObjectId,
-    buyerEmail: buyerEmail.toLowerCase(),
-    items: orderItems,
-    subtotal,
-    discountAmount: totalDiscount,
-    totalAmount,
-    paymentStatus: "pending",
-    orderStatus: "pending",
-  });
+  order.gatewayAmount = totalAmount;
 
   const orderMetadata = {
     orderId: order._id.toString(),
@@ -162,10 +73,25 @@ export async function initiateStripeCheckout(
     });
   } catch (stripeErr: unknown) {
     await OrderModel.deleteOne({ _id: order._id });
-    logger.error({ err: stripeErr, orderNumber }, "Stripe session creation failed");
+    logger.error(
+      { err: stripeErr, orderNumber: order.orderNumber },
+      "Stripe session creation failed"
+    );
     throw new AppError(
       502,
       "Unable to initiate payment session. Please try again."
+    );
+  }
+
+  if (!session.url || !session.url.startsWith("https://")) {
+    await OrderModel.deleteOne({ _id: order._id });
+    logger.error(
+      { orderNumber: order.orderNumber, sessionId: session.id },
+      "Stripe Checkout session returned missing or invalid URL"
+    );
+    throw new AppError(
+      502,
+      "Stripe did not return a valid checkout URL. Please try again."
     );
   }
 
@@ -175,14 +101,29 @@ export async function initiateStripeCheckout(
   return {
     orderId: order._id.toString(),
     orderNumber: order.orderNumber,
+    gateway: "stripe" as const,
     checkoutUrl: session.url,
     sessionId: session.id,
     summary: {
       subtotal,
       discountAmount: totalDiscount,
       totalAmount,
+      gatewayAmount: totalAmount,
+      gatewayCurrency: "USD",
     },
   };
+}
+
+export async function initiateCheckout(
+  buyerId: string,
+  buyerEmail: string,
+  buyerName: string,
+  input: CheckoutInput
+) {
+  if (input.gateway === "sslcommerz") {
+    return initiateSslcommerzCheckout(buyerId, buyerEmail, buyerName, input);
+  }
+  return initiateStripeCheckout(buyerId, buyerEmail, input);
 }
 
 async function finalizePaidStripeSession(session: Stripe.Checkout.Session) {
@@ -229,64 +170,18 @@ async function finalizePaidStripeSession(session: Stripe.Checkout.Session) {
       ? session.payment_intent
       : session.payment_intent?.id ?? session.id;
 
-  // Atomic guard ensures idempotency if verify endpoint is called multiple times
-  const updatedOrder = await OrderModel.findOneAndUpdate(
-    { _id: orderObjectId, paymentStatus: { $ne: "paid" } },
-    {
-      $set: {
-        paymentStatus: "paid",
-        orderStatus: "completed",
-        transactionId,
-        paidAt: new Date(),
-      },
+  return finalizePaidOrderAtomic({
+    orderId: orderObjectId,
+    transactionId,
+    gateway: "stripe",
+    chargedAmount: roundCurrency(actualCents / 100),
+    chargedCurrency: "USD",
+    gatewaySummary: {
+      paymentIntentId: transactionId,
+      paymentMethodType: session.payment_method_types?.[0] ?? "card",
+      gatewayStatus: session.payment_status,
     },
-    { new: true }
-  );
-
-  if (!updatedOrder) {
-    return OrderModel.findById(orderObjectId)
-      .select("-items.commission -items.netEarnings -stripeSessionId -__v")
-      .lean();
-  }
-
-  await PaymentModel.findOneAndUpdate(
-    { transactionId },
-    {
-      $setOnInsert: {
-        transactionId,
-        orderId: updatedOrder._id,
-        buyerId: updatedOrder.buyerId,
-        gateway: "stripe",
-        amount: roundCurrency(actualCents / 100),
-        currency: "USD",
-        status: "paid",
-        validatedAt: new Date(),
-        gatewaySummary: {
-          paymentIntentId: transactionId,
-          paymentMethodType: session.payment_method_types?.[0] ?? "card",
-          gatewayStatus: session.payment_status,
-        },
-      },
-    },
-    { upsert: true, new: true }
-  );
-
-  await Promise.all(
-    updatedOrder.items.map((item) =>
-      ProductModel.findByIdAndUpdate(item.productId, {
-        $inc: { totalSales: item.quantity },
-      })
-    )
-  );
-
-  logger.info(
-    { orderNumber: updatedOrder.orderNumber, transactionId },
-    "Stripe payment verified and order completed"
-  );
-
-  return OrderModel.findById(orderObjectId)
-    .select("-items.commission -items.netEarnings -stripeSessionId -__v")
-    .lean();
+  });
 }
 
 export async function verifyStripePaymentSession(
@@ -338,7 +233,7 @@ export async function cancelPendingStripeOrder(
   orderNumber: string
 ): Promise<{
   orderNumber: string;
-  status: "cancelled" | "paid" | "failed" | "refunded" | "pending";
+  status: PaymentStatus;
   alreadyPaid: boolean;
 }> {
   const buyerObjectId = toObjectId(buyerId, "buyerId");
@@ -412,4 +307,68 @@ export async function cancelPendingStripeOrder(
     status: "cancelled",
     alreadyPaid: false,
   };
+}
+
+export async function handleStripeWebhookEvent(
+  rawBody: Buffer,
+  signatureHeader: string | undefined
+): Promise<{ received: boolean; eventType: string }> {
+  if (!isStripeWebhookConfigured) {
+    throw new AppError(
+      503,
+      "Stripe webhook endpoint is not configured. Set STRIPE_WEBHOOK_SECRET in server/.env."
+    );
+  }
+
+  if (!signatureHeader || signatureHeader.trim().length === 0) {
+    throw new AppError(400, "Missing Stripe-Signature header");
+  }
+
+  const stripe = getStripeClient();
+  let event: Stripe.Event;
+  try {
+    event = stripe.webhooks.constructEvent(
+      rawBody,
+      signatureHeader,
+      env.STRIPE_WEBHOOK_SECRET
+    );
+  } catch (err: unknown) {
+    logger.warn({ err }, "Stripe webhook signature verification failed");
+    throw new AppError(400, "Invalid Stripe webhook signature");
+  }
+
+  switch (event.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded": {
+      const session = event.data.object as Stripe.Checkout.Session;
+      if (session.payment_status === "paid") {
+        await finalizePaidStripeSession(session);
+      }
+      break;
+    }
+    case "checkout.session.expired":
+    case "checkout.session.async_payment_failed": {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const orderId = session.metadata?.orderId;
+      if (orderId && mongoose.isValidObjectId(orderId)) {
+        const nextStatus =
+          event.type === "checkout.session.async_payment_failed"
+            ? "failed"
+            : "cancelled";
+        await OrderModel.findOneAndUpdate(
+          {
+            _id: toObjectId(orderId, "orderId"),
+            stripeSessionId: session.id,
+            paymentStatus: "pending",
+          },
+          { $set: { paymentStatus: nextStatus, orderStatus: "cancelled" } }
+        );
+      }
+      break;
+    }
+    default:
+      break;
+  }
+
+  return { received: true, eventType: event.type };
 }

@@ -37,11 +37,10 @@ Implemented in [auth.middleware.ts](../src/middleware/auth.middleware.ts):
    - **JWT Path (3 dot-separated segments):**
      - `BETTER_AUTH_URL` is normalized by stripping trailing slashes before constructing both the remote JWKS URL and the expected `issuer` claim.
      - First verifies the JWT signature, `issuer: normalizedAuthUrl`, `audience: "pixelmart-api"`, and explicitly pinned asymmetric algorithms (`EdDSA`, `ES256`, `RS256`) against Better Auth's remote JWKS endpoint (`/api/auth/jwks`) using `jose`'s `createRemoteJWKSet` + `jwtVerify`.
-     - If remote JWKS retrieval fails (for example, during a serverless/container cold start) and the token is not expired, falls back to Better Auth's shared MongoDB `jwks` collection (60-second in-memory cache) via `createLocalJWKSet`.
-     - If asymmetric JWKS keys are unavailable, falls back to symmetric verification strictly pinned to `HS256`, `issuer: normalizedAuthUrl`, and `audience: "pixelmart-api"` using `BETTER_AUTH_SECRET`.
+     - If remote JWKS retrieval fails (for example, during a serverless/container cold start) and the token is not expired, falls back to Better Auth's shared MongoDB `jwks` collection (60-second in-memory cache) via `createLocalJWKSet`. Symmetric `HS256` tokens are intentionally rejected to preserve asymmetric key isolation.
      - Expired tokens (`JWTExpired`) and tampered signatures return **`401 Unauthorized`**.
-   - **Session Token Path (Better Auth opaque/signed cookie):**
-     - When formatted as `<token>.<signature>`, verifies the HMAC-SHA256 signature against `BETTER_AUTH_SECRET` using constant-time `crypto.timingSafeEqual` before hitting MongoDB.
+   - **Session Cookie Path (Better Auth signed cookie):**
+     - Requires `<token>.<signature>` format and verifies the HMAC-SHA256 signature against `BETTER_AUTH_SECRET` using constant-time `crypto.timingSafeEqual` before querying MongoDB (unsigned cookies and raw session tokens in `Authorization: Bearer` are rejected).
      - Validates the session token directly against MongoDB's `session` collection, verifying `expiresAt > now`.
      - Missing, tampered, or expired sessions return **`401 Unauthorized`**.
 

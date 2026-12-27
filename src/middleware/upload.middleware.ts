@@ -53,7 +53,8 @@ const DANGEROUS_INNER_EXTENSIONS = new Set<string>([
 
 const MAX_DIGITAL_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
 const MAGIC_READ_BYTES = 4096;
-const TEXT_VALIDATION_LIMIT = 512 * 1024;
+const MAX_SVG_BYTES = 2 * 1024 * 1024; // 2 MB full-file inspection cap
+const MAX_JSON_BYTES = 5 * 1024 * 1024; // 5 MB full-file JSON parse cap
 
 function hasDangerousInnerExtension(filename: string): boolean {
   const baseName = path.basename(filename).toLowerCase();
@@ -124,16 +125,27 @@ function matchesBinarySignature(ext: string, buffer: Buffer): boolean | null {
   }
 }
 
+const UNSAFE_SVG_PATTERN =
+  /<script\b|<\/script\b|<foreignobject\b|<iframe\b|<object\b|<embed\b|<applet\b|<meta\b|<link\b|<base\b|<animate\b|<set\b|<handler\b|<!entity\b|<!doctype[^>]*\[|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg)|\bon[a-z]+\s*=|(?:xlink:)?href\s*=\s*["']?\s*(?:javascript:|vbscript:|data\s*:\s*text|https?:)/i;
+
 function isValidSafeTextAsset(ext: string, text: string): boolean {
+  if (text.includes("\0")) return false;
   const cleaned = text.replace(/^\uFEFF/, "").trimStart();
   if (ext === ".json") {
-    return cleaned.startsWith("{") || cleaned.startsWith("[");
+    if (!cleaned.startsWith("{") && !cleaned.startsWith("[")) {
+      return false;
+    }
+    try {
+      const parsed: unknown = JSON.parse(cleaned);
+      return typeof parsed === "object" && parsed !== null;
+    } catch {
+      return false;
+    }
   }
   if (ext === ".svg") {
-    const hasSvgTag = /<svg[\s>]/i.test(cleaned);
-    const hasScriptOrHandler =
-      /<script\b|javascript\s*:|on[a-z]+\s*=/i.test(cleaned);
-    return hasSvgTag && !hasScriptOrHandler;
+    const withoutComments = cleaned.replace(/<!--[\s\S]*?-->/g, "");
+    const hasSvgTag = /<svg[\s>]/i.test(withoutComments);
+    return hasSvgTag && !UNSAFE_SVG_PATTERN.test(withoutComments);
   }
   return false;
 }
@@ -192,20 +204,19 @@ export async function validateUploadedDigitalFile(
   const ext = path.extname(req.file.originalname).toLowerCase();
   try {
     if (ext === ".svg" || ext === ".json") {
-      const handle = await fs.promises.open(req.file.path, "r");
-      try {
-        const readCap = Math.min(req.file.size, TEXT_VALIDATION_LIMIT);
-        const textBuf = Buffer.alloc(readCap);
-        const { bytesRead } = await handle.read(textBuf, 0, readCap, 0);
-        const text = textBuf.subarray(0, bytesRead).toString("utf8");
-        if (!isValidSafeTextAsset(ext, text)) {
-          throw new AppError(
-            400,
-            "Uploaded file contents do not match the declared file format or contain unsafe content"
-          );
-        }
-      } finally {
-        await handle.close();
+      const maxAllowedSize = ext === ".svg" ? MAX_SVG_BYTES : MAX_JSON_BYTES;
+      if (req.file.size > maxAllowedSize) {
+        throw new AppError(
+          400,
+          `${ext.toUpperCase()} assets must be ${Math.round(maxAllowedSize / (1024 * 1024))} MB or smaller (package larger bundles as .zip)`
+        );
+      }
+      const text = await fs.promises.readFile(req.file.path, "utf8");
+      if (!isValidSafeTextAsset(ext, text)) {
+        throw new AppError(
+          400,
+          "Uploaded file contents do not match the declared file format or contain unsafe content"
+        );
       }
       next();
       return;

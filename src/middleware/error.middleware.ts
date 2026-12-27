@@ -3,7 +3,6 @@ import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import mongoose from "mongoose";
 import { ZodError } from "zod";
-import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
 import type { ApiErrorResponse } from "../types/index.js";
 
@@ -122,8 +121,6 @@ export function globalErrorHandler(
 
   if (errorPayload !== undefined) {
     responseBody.error = errorPayload;
-  } else if (env.NODE_ENV === "development" && statusCode >= 500 && err instanceof Error) {
-    responseBody.error = err.message;
   }
 
   res.status(statusCode).json(responseBody);

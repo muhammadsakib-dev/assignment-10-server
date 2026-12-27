@@ -8,6 +8,42 @@ export const objectIdSchema = z
   .string()
   .regex(objectIdRegex, "Must be a valid MongoDB ObjectId");
 
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal") ||
+    lower === "::1" ||
+    lower === "0:0:0:0:0:0:0:1" ||
+    lower.startsWith("fe80:") ||
+    lower.startsWith("fc") ||
+    lower.startsWith("fd")
+  ) {
+    return true;
+  }
+
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 const safeHttpUrlSchema = z
   .string()
   .trim()
@@ -15,11 +51,20 @@ const safeHttpUrlSchema = z
   .refine((val) => {
     try {
       const parsed = new URL(val);
+      if (parsed.username || parsed.password) {
+        return false;
+      }
+      if (isPrivateOrLocalHost(parsed.hostname)) {
+        return false;
+      }
+      if (process.env.NODE_ENV === "production") {
+        return parsed.protocol === "https:";
+      }
       return parsed.protocol === "http:" || parsed.protocol === "https:";
     } catch {
       return false;
     }
-  }, "Must be a valid http or https URL");
+  }, "Must be a valid public http or https URL");
 
 const parseStringArrayInput = (val: unknown): unknown => {
   if (Array.isArray(val)) return val;
@@ -178,6 +223,14 @@ export const checkoutBodySchema = z.object({
     )
     .min(1, "At least one product is required for checkout")
     .max(20),
+  gateway: z.enum(["stripe", "sslcommerz"]).default("stripe"),
+});
+
+export const orderNumberParamSchema = z.object({
+  orderNumber: z
+    .string()
+    .trim()
+    .regex(orderNumberRegex, "Invalid PixelMart order number format"),
 });
 
 export const verifyPaymentBodySchema = z.object({

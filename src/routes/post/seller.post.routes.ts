@@ -2,7 +2,10 @@ import path from "node:path";
 import { Router } from "express";
 import { verifySeller, verifyToken } from "../../middleware/auth.middleware.js";
 import { AppError } from "../../middleware/error.middleware.js";
-import { createRateLimiter } from "../../middleware/rateLimit.middleware.js";
+import {
+  createRateLimiter,
+  keyByUserOrIp,
+} from "../../middleware/rateLimit.middleware.js";
 import {
   uploadDigitalProductFile,
   validateUploadedDigitalFile,
@@ -30,6 +33,7 @@ const uploadRateLimiter = createRateLimiter({
   windowMs: 10 * 60_000,
   maxRequests: 15,
   message: "Too many file upload attempts. Please wait before uploading again.",
+  keyGenerator: keyByUserOrIp,
 });
 
 router.post(
@@ -50,9 +54,9 @@ router.post(
 
 router.post(
   "/seller/products",
-  uploadRateLimiter,
   verifyToken,
   verifySeller,
+  uploadRateLimiter,
   uploadDigitalProductFile.single("file"),
   validateUploadedDigitalFile,
   validateRequest({ body: createProductBodySchema }),

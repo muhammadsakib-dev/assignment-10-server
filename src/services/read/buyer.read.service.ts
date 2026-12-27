@@ -12,6 +12,7 @@ import {
   SAFE_USER_FIELDS,
   toObjectId,
 } from "../helper.js";
+import type { AuthorizedDownloadPayload } from "../storage.service.js";
 
 export async function getAuthenticatedUserProfile(userId: string) {
   const user = await UserModel.findById(toObjectId(userId, "userId"))
@@ -129,11 +130,29 @@ export async function getBuyerOrderById(buyerId: string, orderId: string) {
   return order;
 }
 
+export async function getBuyerOrderByNumber(
+  buyerId: string,
+  orderNumber: string
+) {
+  const order = await OrderModel.findOne({
+    orderNumber,
+    buyerId: toObjectId(buyerId, "buyerId"),
+  })
+    .select("-items.commission -items.netEarnings -stripeSessionId -__v")
+    .lean();
+
+  if (!order) {
+    throw new AppError(404, "Order not found");
+  }
+
+  return order;
+}
+
 export async function prepareAuthorizedDownload(
   buyerId: string,
   orderId: string,
   productId: string
-): Promise<{ absolutePath: string; downloadName: string }> {
+): Promise<AuthorizedDownloadPayload> {
   const buyerObjectId = toObjectId(buyerId, "buyerId");
   const orderObjectId = toObjectId(orderId, "orderId");
   const productObjectId = toObjectId(productId, "productId");

@@ -10,7 +10,7 @@ const sellerApplicationSchema = new Schema(
     },
     storeName: { type: String, trim: true, maxlength: 100 },
     storeDescription: { type: String, trim: true, maxlength: 1000 },
-    portfolioUrl: { type: String, trim: true, maxlength: 300 },
+    portfolioUrl: { type: String, trim: true, maxlength: 500 },
     rejectionReason: { type: String, trim: true, maxlength: 500 },
     submittedAt: { type: Date },
     reviewedAt: { type: Date },

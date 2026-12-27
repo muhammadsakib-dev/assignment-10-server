@@ -16,21 +16,30 @@ export function createApp(): express.Express {
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
 
-  // Explicit CORS allow-list with credentials support (never wildcard with credentials)
-  app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin || ALLOWED_ORIGINS.includes(origin)) {
-          callback(null, true);
-          return;
-        }
-        callback(new AppError(403, "Origin not allowed by CORS policy"));
-      },
-      credentials: true,
-      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization"],
-    })
-  );
+  // Explicit CORS allow-list with credentials support (never wildcard with credentials).
+  // SSLCommerz browser form-POST callbacks arrive directly from gateway origins.
+  const corsMiddleware = cors({
+    origin(origin, callback) {
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new AppError(403, "Origin not allowed by CORS policy"));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  });
+  app.use((req, res, next) => {
+    if (
+      req.path.startsWith("/api/payments/sslcommerz/") ||
+      req.path === "/api/payments/stripe/webhook"
+    ) {
+      next();
+      return;
+    }
+    corsMiddleware(req, res, next);
+  });
 
   // Strict API security headers
   app.use((_req, res, next) => {
@@ -55,8 +64,27 @@ export function createApp(): express.Express {
     next();
   });
 
-  // JSON-only body parsing (urlencoded intentionally omitted to reduce cross-origin form CSRF surface)
-  app.use(express.json({ limit: "1mb" }));
+  // Raw body parser exclusively for Stripe webhook signature verification
+  app.use(
+    "/api/payments/stripe/webhook",
+    express.raw({ type: "application/json", limit: "256kb" })
+  );
+
+  // Scoped urlencoded parser exclusively for SSLCommerz form-POST callbacks
+  app.use(
+    "/api/payments/sslcommerz",
+    express.urlencoded({ extended: false, limit: "64kb" })
+  );
+
+  // JSON-only body parsing for all standard API routes (preserve raw Buffer on Stripe webhook)
+  const jsonParser = express.json({ limit: "1mb" });
+  app.use((req, res, next) => {
+    if (req.path === "/api/payments/stripe/webhook") {
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
 
   // Global API rate limiter
   const globalApiRateLimiter = createRateLimiter({

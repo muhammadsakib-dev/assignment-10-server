@@ -1,11 +1,14 @@
 import { Router } from "express";
 import { verifyBuyer, verifyToken } from "../../middleware/auth.middleware.js";
-import { createRateLimiter } from "../../middleware/rateLimit.middleware.js";
+import {
+  createRateLimiter,
+  keyByUserOrIp,
+} from "../../middleware/rateLimit.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   cancelPendingStripeOrder,
   createVerifiedReview,
-  initiateStripeCheckout,
+  initiateCheckout,
   submitSellerApplication,
   toggleWishlistProduct,
   verifyStripePaymentSession,
@@ -31,6 +34,7 @@ const checkoutRateLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 20,
   message: "Too many checkout attempts. Please wait a moment.",
+  keyGenerator: keyByUserOrIp,
 });
 
 router.post(
@@ -51,15 +55,16 @@ router.post(
 
 router.post(
   "/orders/checkout",
-  checkoutRateLimiter,
   verifyToken,
   verifyBuyer,
+  checkoutRateLimiter,
   validateRequest({ body: checkoutBodySchema }),
   async (req: AuthenticatedRequest, res) => {
     const body = req.body as CheckoutInput;
-    const session = await initiateStripeCheckout(
+    const session = await initiateCheckout(
       req.user!.id,
       req.user!.email,
+      req.user!.name,
       body
     );
     res.status(201).json({
@@ -72,9 +77,9 @@ router.post(
 
 router.post(
   "/payments/verify",
-  checkoutRateLimiter,
   verifyToken,
   verifyBuyer,
+  checkoutRateLimiter,
   validateRequest({ body: verifyPaymentBodySchema }),
   async (req: AuthenticatedRequest, res) => {
     const { sessionId } = req.body as { sessionId: string };
@@ -89,9 +94,9 @@ router.post(
 
 router.post(
   "/payments/cancel",
-  checkoutRateLimiter,
   verifyToken,
   verifyBuyer,
+  checkoutRateLimiter,
   validateRequest({ body: cancelPaymentBodySchema }),
   async (req: AuthenticatedRequest, res) => {
     const { orderNumber } = req.body as { orderNumber: string };

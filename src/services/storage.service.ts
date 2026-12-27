@@ -15,7 +15,8 @@ const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".epub": "application/epub+zip",
   ".pptx":
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".svg": "image/svg+xml",
+  // Always force download as octet-stream for SVG to prevent active-content rendering
+  ".svg": "application/octet-stream",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -143,6 +144,7 @@ export async function streamAuthorizedPrivateFile(
   const safeDownloadName = sanitizeDownloadFilename(params.downloadName);
 
   res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader(
     "Content-Disposition",
     `attachment; filename="${safeDownloadName}"`
@@ -160,20 +162,28 @@ export async function streamAuthorizedPrivateFile(
       const gridFile = matches[0];
 
       if (gridFile) {
-        const metaContentType =
+        const rawMetaContentType =
           typeof gridFile.metadata?.contentType === "string"
             ? gridFile.metadata.contentType
             : undefined;
-        res.setHeader(
-          "Content-Type",
-          metaContentType ?? inferContentType(safeKey)
-        );
+        const safeContentType =
+          !rawMetaContentType ||
+          safeKey.toLowerCase().endsWith(".svg") ||
+          /svg|html/i.test(rawMetaContentType)
+            ? inferContentType(safeKey)
+            : rawMetaContentType;
+        res.setHeader("Content-Type", safeContentType);
         res.setHeader("Content-Length", String(gridFile.length));
 
         await new Promise<void>((resolve, reject) => {
           const downloadStream = bucket.openDownloadStream(gridFile._id);
           downloadStream.once("error", reject);
-          res.once("close", resolve);
+          res.once("close", () => {
+            if (!downloadStream.destroyed) {
+              downloadStream.destroy();
+            }
+            resolve();
+          });
           downloadStream.once("end", resolve);
           downloadStream.pipe(res);
         });
@@ -210,7 +220,15 @@ export async function streamAuthorizedPrivateFile(
         );
       }
     );
-    res.download(localPath, safeDownloadName);
+    await new Promise<void>((resolve, reject) => {
+      res.download(localPath, safeDownloadName, (err) => {
+        if (err && !res.headersSent) {
+          reject(err);
+          return;
+        }
+        resolve();
+      });
+    });
     return;
   }
 
