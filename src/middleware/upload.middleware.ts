@@ -1,17 +1,23 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
-import { env } from "../config/env.js";
+import { env, isServerlessRuntime } from "../config/env.js";
 import { AppError } from "./error.middleware.js";
 
 export const PRIVATE_STORAGE_DIR = env.UPLOAD_STORAGE_DIR
   ? path.resolve(env.UPLOAD_STORAGE_DIR)
-  : path.resolve(process.cwd(), "storage", "private");
+  : isServerlessRuntime
+    ? path.join(os.tmpdir(), "pixelmart-private")
+    : path.resolve(process.cwd(), "storage", "private");
 
-if (!fs.existsSync(PRIVATE_STORAGE_DIR)) {
-  fs.mkdirSync(PRIVATE_STORAGE_DIR, { recursive: true });
+function ensurePrivateStorageDir(): string {
+  if (!fs.existsSync(PRIVATE_STORAGE_DIR)) {
+    fs.mkdirSync(PRIVATE_STORAGE_DIR, { recursive: true, mode: 0o700 });
+  }
+  return PRIVATE_STORAGE_DIR;
 }
 
 const ALLOWED_EXTENSIONS = new Set<string>([
@@ -152,7 +158,11 @@ function isValidSafeTextAsset(ext: string, text: string): boolean {
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
-    cb(null, PRIVATE_STORAGE_DIR);
+    try {
+      cb(null, ensurePrivateStorageDir());
+    } catch {
+      cb(new AppError(500, "Private upload storage is unavailable"), "");
+    }
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();

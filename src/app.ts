@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import { connectDatabase } from "./config/db.js";
 import { ALLOWED_ORIGINS, env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import {
@@ -121,9 +122,28 @@ export function createApp(): express.Express {
     });
   });
 
+  // Ensure MongoDB is connected on serverless cold starts before API routes execute
+  app.use("/api", async (req, _res, next) => {
+    try {
+      await connectDatabase();
+    } catch (err: unknown) {
+      if (req.path === "/health") {
+        logger.error({ err }, "Database unavailable during health check");
+        next();
+        return;
+      }
+      logger.error({ err, path: req.path }, "Database connection failed");
+      throw new AppError(503, "Database service is temporarily unavailable");
+    }
+    next();
+  });
+
   app.use("/api", apiRouter);
   app.use(notFoundHandler);
   app.use(globalErrorHandler);
 
   return app;
 }
+
+const app = createApp();
+export default app;

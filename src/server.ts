@@ -1,10 +1,11 @@
 import type { Server } from "node:http";
-import { createApp } from "./app.js";
+import app from "./app.js";
 import { connectDatabase, disconnectDatabase } from "./config/db.js";
 import {
   ALLOWED_ORIGINS,
   env,
   isGeminiConfigured,
+  isServerlessRuntime,
   isSslcommerzConfigured,
   isStripeConfigured,
   isStripeWebhookConfigured,
@@ -19,7 +20,6 @@ let isShuttingDown = false;
 async function startServer(): Promise<void> {
   await connectDatabase();
 
-  const app = createApp();
   httpServer = app.listen(env.PORT, () => {
     const hasNonLocalOrigin = ALLOWED_ORIGINS.some((origin) => {
       try {
@@ -70,20 +70,24 @@ async function shutdown(signal: string): Promise<void> {
   process.exit(0);
 }
 
-process.on("SIGINT", () => {
-  void shutdown("SIGINT");
-});
+if (!isServerlessRuntime) {
+  process.on("SIGINT", () => {
+    void shutdown("SIGINT");
+  });
 
-process.on("SIGTERM", () => {
-  void shutdown("SIGTERM");
-});
+  process.on("SIGTERM", () => {
+    void shutdown("SIGTERM");
+  });
 
-process.on("unhandledRejection", (reason: unknown) => {
-  logger.error({ reason }, "Unhandled promise rejection");
-  void shutdown("unhandledRejection");
-});
+  process.on("unhandledRejection", (reason: unknown) => {
+    logger.error({ reason }, "Unhandled promise rejection");
+    void shutdown("unhandledRejection");
+  });
 
-startServer().catch((err: unknown) => {
-  logger.fatal({ err }, "Failed to start PixelMart API server");
-  process.exit(1);
-});
+  startServer().catch((err: unknown) => {
+    logger.fatal({ err }, "Failed to start PixelMart API server");
+    process.exit(1);
+  });
+}
+
+export default app;

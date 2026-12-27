@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Response } from "express";
 import mongoose from "mongoose";
+import { isServerlessRuntime } from "../config/env.js";
 import { logger } from "../config/logger.js";
+import { AppError } from "../middleware/error.middleware.js";
 import { resolvePrivateFilePath } from "./helper.js";
 
 const PRIVATE_BUCKET_NAME = "private_assets";
@@ -72,7 +74,10 @@ export async function persistPrivateFileToGridFs(
 ): Promise<void> {
   const bucket = getPrivateAssetsBucket();
   if (!bucket) {
-    return;
+    throw new AppError(
+      503,
+      "Private asset storage is temporarily unavailable. Please try again."
+    );
   }
 
   const safeKey = path.basename(fileStorageKey);
@@ -201,35 +206,37 @@ export async function streamAuthorizedPrivateFile(
     }
   }
 
-  // Priority 2: Local private disk (auto-backfills GridFS in the background)
-  const localPath = resolvePrivateFilePath(safeKey);
-  let localReadable = false;
-  try {
-    await fs.promises.access(localPath, fs.constants.R_OK);
-    localReadable = true;
-  } catch {
-    localReadable = false;
-  }
+  // Priority 2: Local private disk (non-serverless only; auto-backfills GridFS in background)
+  if (!isServerlessRuntime) {
+    const localPath = resolvePrivateFilePath(safeKey);
+    let localReadable = false;
+    try {
+      await fs.promises.access(localPath, fs.constants.R_OK);
+      localReadable = true;
+    } catch {
+      localReadable = false;
+    }
 
-  if (localReadable) {
-    void persistPrivateFileToGridFs(safeKey, localPath).catch(
-      (err: unknown) => {
-        logger.warn(
-          { err, fileStorageKey: safeKey },
-          "Background GridFS backfill skipped for local private file"
-        );
-      }
-    );
-    await new Promise<void>((resolve, reject) => {
-      res.download(localPath, safeDownloadName, (err) => {
-        if (err && !res.headersSent) {
-          reject(err);
-          return;
+    if (localReadable) {
+      void persistPrivateFileToGridFs(safeKey, localPath).catch(
+        (err: unknown) => {
+          logger.warn(
+            { err, fileStorageKey: safeKey },
+            "Background GridFS backfill skipped for local private file"
+          );
         }
-        resolve();
+      );
+      await new Promise<void>((resolve, reject) => {
+        res.download(localPath, safeDownloadName, (err) => {
+          if (err && !res.headersSent) {
+            reject(err);
+            return;
+          }
+          resolve();
+        });
       });
-    });
-    return;
+      return;
+    }
   }
 
   // Priority 3: Graceful demo deliverable manifest fallback for seeded assets

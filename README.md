@@ -236,10 +236,16 @@ npm run dev
 
 ---
 
-## Production Deployment Checklist (Render / Railway)
+## Production Deployment Checklist (Vercel Serverless / Render / Railway)
 
-1. Set **Build Command** to `npm run build` and **Start Command** to `npm run start`.
-2. Configure the minimal Production env vars (`CLIENT_URL`, `SERVER_URL`, `MONGODB_URI`, `BETTER_AUTH_SECRET`, `STRIPE_SECRET_KEY`, `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `GEMINI_API_KEY`; Render/Railway automatically set `NODE_ENV=production` and `PORT`).
-3. Ensure `CLIENT_URL` contains your exact deployed HTTPS frontend origin (comma-separated if multiple) — `BETTER_AUTH_URL` and all `PAYMENT_*_URL` redirects derive automatically from the first origin.
-4. Ensure `BETTER_AUTH_SECRET` and `MONGODB_URI` match the Vercel client environment **exactly**.
-5. Confirm `GET /api/health` returns `{ success: true, data: { status: "healthy", database: "connected" } }` after deploy.
+This backend supports both **Vercel Serverless** (zero-config Express via `export default app` in `src/app.ts` and `src/server.ts`) and persistent Node.js hosts (**Render / Railway**):
+
+1. **Runtime & Build:**
+   - **Vercel:** Zero-config Express automatically detects `src/app.ts` / `src/server.ts` (`export default app`) and runs `npm run build` (`tsc`). Do not add legacy `builds`/`routes` in `vercel.json`.
+   - **Render / Railway:** Set **Build Command** to `npm run build` and **Start Command** to `npm run start`.
+2. **Environment Variables:** Configure the minimal Production env vars (`CLIENT_URL`, `SERVER_URL`, `MONGODB_URI`, `BETTER_AUTH_SECRET`, plus optional `STRIPE_SECRET_KEY`, `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `GEMINI_API_KEY`). On Vercel, `SERVER_URL` falls back safely to `https://$VERCEL_PROJECT_PRODUCTION_URL` / `https://$VERCEL_URL` if omitted; setting it explicitly is still recommended.
+3. **Origins & Secrets:** Ensure `CLIENT_URL` contains your exact deployed HTTPS frontend origin (comma-separated if multiple) — `BETTER_AUTH_URL` and all `PAYMENT_*_URL` redirects derive automatically from the first origin. `BETTER_AUTH_SECRET` and `MONGODB_URI` must match the Vercel client environment **exactly**.
+4. **MongoDB Atlas Network Access:** Whitelist `0.0.0.0/0` (or platform egress IPs) in MongoDB Atlas so serverless functions and hosted containers can connect.
+5. **Private Digital Asset Storage:** Seller uploads are persisted durably in **MongoDB GridFS (`private_assets`)**. On serverless runtimes, Multer stages uploads lazily in `/tmp/pixelmart-private` (`0o700`), deletes the temp file immediately after GridFS persistence, and never serves downloads from `/tmp`.
+   - **Platform Upload Limit:** Vercel Serverless enforces a **4.5 MB** request-body limit; use **Render / Railway** if you need up to **50 MB** uploads through Express.
+6. **Health Check:** Confirm `GET /api/health` returns `{ success: true, data: { status: "healthy", database: "connected" } }` after deploy.

@@ -2,28 +2,51 @@ import mongoose from "mongoose";
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 
+let listenersAttached = false;
+let pendingConnection: Promise<typeof mongoose> | null = null;
+
 export async function connectDatabase(): Promise<void> {
-  mongoose.set("strictQuery", true);
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
 
-  mongoose.connection.on("error", (err: unknown) => {
-    logger.error({ err }, "MongoDB connection error");
-  });
+  if (!listenersAttached) {
+    listenersAttached = true;
+    mongoose.set("strictQuery", true);
 
-  mongoose.connection.on("disconnected", () => {
-    logger.warn("MongoDB disconnected");
-  });
+    mongoose.connection.on("error", (err: unknown) => {
+      logger.error({ err }, "MongoDB connection error");
+    });
 
-  await mongoose.connect(env.MONGODB_URI, {
-    maxPoolSize: 10,
-    serverSelectionTimeoutMS: 10000,
-  });
+    mongoose.connection.on("disconnected", () => {
+      pendingConnection = null;
+      logger.warn("MongoDB disconnected");
+    });
+  }
 
-  logger.info("Connected to MongoDB");
+  if (!pendingConnection) {
+    pendingConnection = mongoose
+      .connect(env.MONGODB_URI, {
+        maxPoolSize: 10,
+        serverSelectionTimeoutMS: 10000,
+      })
+      .then((conn) => {
+        logger.info("Connected to MongoDB");
+        return conn;
+      })
+      .catch((err: unknown) => {
+        pendingConnection = null;
+        throw err;
+      });
+  }
+
+  await pendingConnection;
 }
 
 export async function disconnectDatabase(): Promise<void> {
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
+    pendingConnection = null;
     logger.info("MongoDB connection closed cleanly");
   }
 }

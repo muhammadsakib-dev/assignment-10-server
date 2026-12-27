@@ -1,5 +1,7 @@
+import fs from "node:fs";
 import path from "node:path";
 import { Router } from "express";
+import { isServerlessRuntime } from "../../config/env.js";
 import { verifySeller, verifyToken } from "../../middleware/auth.middleware.js";
 import { AppError } from "../../middleware/error.middleware.js";
 import {
@@ -88,11 +90,17 @@ router.post(
       throw new AppError(400, "fileType and fileSize are required");
     }
 
-    await persistPrivateFileToGridFs(
-      req.file.filename,
-      req.file.path,
-      req.file.mimetype
-    );
+    try {
+      await persistPrivateFileToGridFs(
+        req.file.filename,
+        req.file.path,
+        req.file.mimetype
+      );
+    } finally {
+      if (isServerlessRuntime) {
+        await fs.promises.unlink(req.file.path).catch(() => undefined);
+      }
+    }
 
     let product: Awaited<ReturnType<typeof createSellerProduct>>;
     try {

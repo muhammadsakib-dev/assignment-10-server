@@ -161,14 +161,24 @@ if (!parsedEnv.success) {
   throw new Error(`Invalid environment configuration: ${details}`);
 }
 
+export const isServerlessRuntime = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
 const isProduction = parsedEnv.data.NODE_ENV === "production";
 
 // Local development always uses localhost origins so .env stays production-ready
 const resolvedClientUrl = isProduction
   ? (parsedEnv.data.CLIENT_URL ?? DEV_CLIENT_URL)
   : DEV_CLIENT_URL;
+const vercelHost =
+  process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() ||
+  process.env.VERCEL_URL?.trim();
+const fallbackProdServerUrl = vercelHost
+  ? `https://${vercelHost.replace(/^https?:\/\//i, "")}`
+  : DEV_SERVER_URL;
 const resolvedServerUrl = isProduction
-  ? (parsedEnv.data.SERVER_URL ?? DEV_SERVER_URL)
+  ? (parsedEnv.data.SERVER_URL ?? fallbackProdServerUrl)
   : DEV_SERVER_URL;
 
 if (isProduction) {

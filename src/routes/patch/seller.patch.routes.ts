@@ -1,5 +1,7 @@
+import fs from "node:fs";
 import path from "node:path";
 import { Router } from "express";
+import { isServerlessRuntime } from "../../config/env.js";
 import { verifySeller, verifyToken } from "../../middleware/auth.middleware.js";
 import {
   createRateLimiter,
@@ -58,11 +60,17 @@ router.patch(
       : {};
 
     if (req.file) {
-      await persistPrivateFileToGridFs(
-        req.file.filename,
-        req.file.path,
-        req.file.mimetype
-      );
+      try {
+        await persistPrivateFileToGridFs(
+          req.file.filename,
+          req.file.path,
+          req.file.mimetype
+        );
+      } finally {
+        if (isServerlessRuntime) {
+          await fs.promises.unlink(req.file.path).catch(() => undefined);
+        }
+      }
     }
 
     let updated: Awaited<ReturnType<typeof updateSellerProduct>>;
