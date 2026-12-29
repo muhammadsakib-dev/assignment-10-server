@@ -4,5 +4,3 @@ dist/
 *.tsbuildinfo
 .env*
 !.env.example
-storage/private/*
-!storage/private/.gitkeep

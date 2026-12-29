@@ -1,4 +1,3 @@
-export * from "./helper.js";
 export * from "./storage.service.js";
 export * from "./read/public.products.read.service.js";
 export * from "./read/public.creators.read.service.js";
