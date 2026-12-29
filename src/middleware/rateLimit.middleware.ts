@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
+import net from "node:net";
 import type { NextFunction, Request, Response } from "express";
-import { env } from "../config/env.js";
+import { env } from "../config/01-core/env.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { AppError } from "./error.middleware.js";
 
@@ -31,6 +32,7 @@ export function resolveTrustedClientIp(req: Request): string {
   if (
     forwardedIp &&
     forwardedIp.length <= 64 &&
+    net.isIP(forwardedIp) !== 0 &&
     timestampRaw &&
     providedSig.length === 64
   ) {

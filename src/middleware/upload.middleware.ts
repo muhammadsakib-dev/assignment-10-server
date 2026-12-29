@@ -127,7 +127,7 @@ function matchesBinarySignature(ext: string, buffer: Buffer): boolean | null {
 }
 
 const UNSAFE_SVG_PATTERN =
-  /<(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet|meta|link|base|animate|set|handler|style)\b|<\/(?:[a-z0-9_-]+:)?script\b|<!doctype\b|<!entity\b|<!\[cdata\[|<\?|&#|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg|application\/)|\bon[a-z]+\s*=|(?:[a-z0-9_-]+:)?href\s*=\s*["']?\s*(?!#)/i;
+  /<(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet|meta|link|base|animate|set|handler|style)\b|<\/(?:[a-z0-9_-]+:)?script\b|<!doctype\b|<!entity\b|<!\[cdata\[|<\?|&#|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg|application\/)|\burl\s*\(\s*["']?\s*(?!#)|\bon[a-z]+\s*=|(?:[a-z0-9_-]+:)?href\s*=\s*["']?\s*(?!#)/i;
 
 function isValidSafeTextAsset(ext: string, text: string): boolean {
   if (text.includes("\0")) return false;
@@ -175,6 +175,8 @@ export const uploadDigitalProductFile = multer({
   limits: {
     fileSize: MAX_DIGITAL_FILE_BYTES,
     files: 1,
+    fields: 30,
+    fieldSize: 64 * 1024,
   },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
@@ -210,6 +212,11 @@ export async function validateUploadedDigitalFile(
     return;
   }
 
+  if (req.file.size === 0) {
+    next(new AppError(400, "Uploaded file cannot be empty"));
+    return;
+  }
+
   const ext = path.extname(req.file.originalname).toLowerCase();
   try {
     if (ext === ".svg" || ext === ".json") {
@@ -242,7 +249,7 @@ export async function validateUploadedDigitalFile(
       );
       const sliced = headerBuf.subarray(0, bytesRead);
       const signatureMatch = matchesBinarySignature(ext, sliced);
-      if (signatureMatch === false) {
+      if (signatureMatch !== true) {
         throw new AppError(
           400,
           "Uploaded file contents do not match the declared file format or contain unsafe content"

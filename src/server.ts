@@ -1,6 +1,6 @@
 import type { Server } from "node:http";
 import app from "./app.js";
-import { connectDatabase, disconnectDatabase } from "./config/db.js";
+import { connectDatabase, disconnectDatabase } from "./config/01-core/db.js";
 import {
   env,
   isGeminiConfigured,
@@ -11,8 +11,8 @@ import {
   isStripeWebhookConfigured,
   sslcommerzMode,
   stripeMode,
-} from "./config/env.js";
-import { logger } from "./config/logger.js";
+} from "./config/01-core/env.js";
+import { logger } from "./config/01-core/logger.js";
 
 let httpServer: Server | null = null;
 let isShuttingDown = false;

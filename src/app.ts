@@ -1,8 +1,8 @@
 import cors from "cors";
 import express from "express";
-import { connectDatabase } from "./config/db.js";
-import { ALLOWED_ORIGINS, env } from "./config/env.js";
-import { logger } from "./config/logger.js";
+import { connectDatabase } from "./config/01-core/db.js";
+import { ALLOWED_ORIGINS, env } from "./config/01-core/env.js";
+import { logger } from "./config/01-core/logger.js";
 import {
   AppError,
   globalErrorHandler,

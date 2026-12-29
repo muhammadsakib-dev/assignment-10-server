@@ -1,6 +1,6 @@
-import { connectDatabase, disconnectDatabase } from "./config/db.js";
-import { env } from "./config/env.js";
-import { logger } from "./config/logger.js";
+import { connectDatabase, disconnectDatabase } from "./config/01-core/db.js";
+import { env } from "./config/01-core/env.js";
+import { logger } from "./config/01-core/logger.js";
 import { UserModel } from "./models/index.js";
 
 async function runSeed(): Promise<void> {

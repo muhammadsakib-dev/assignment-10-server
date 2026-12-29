@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import mongoose from "mongoose";
 import { ZodError } from "zod";
-import { logger } from "../config/logger.js";
+import { logger } from "../config/01-core/logger.js";
 import type { ApiErrorResponse } from "../types/index.js";
 
 export class AppError extends Error {

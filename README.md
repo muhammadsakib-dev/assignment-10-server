@@ -29,8 +29,8 @@ This repository runs independently from the Next.js frontend client and acts as 
 
 | Challenge | Implementation in `server/` |
 |---|---|
-| **1. Server-Side Search, Filtering & Sorting** | `src/services/read/public.products.read.service.ts` executes keyword (`name`, `description`, `tags`), category, price range, minimum rating, file type, and sort (`price_asc`, `price_desc`, `newest`, `best_selling`) together on MongoDB (`approved` products only for public). |
-| **2. Backend Pagination** | `buildPaginationMeta()` in `src/services/helper.ts` returns `{ totalCount, currentPage, totalPages, pageSize }` across `/api/products`, `/api/buyer/orders`, `/api/seller/products`, `/api/seller/sales`, and Admin list endpoints. |
+| **1. Server-Side Search, Filtering & Sorting** | `src/services/03-read/public.products.read.service.ts` executes keyword (`name`, `description`, `tags`), category, price range, minimum rating, file type, and sort (`price_asc`, `price_desc`, `newest`, `best_selling`) together on MongoDB (`approved` products only for public). |
+| **2. Backend Pagination** | `buildPaginationMeta()` in `src/services/01-shared/helper.ts` returns `{ totalCount, currentPage, totalPages, pageSize }` across `/api/products`, `/api/buyer/orders`, `/api/seller/products`, `/api/seller/sales`, and Admin list endpoints. |
 | **3. MongoDB Aggregation & Indexes** | Dedicated aggregation pipelines drive Buyer, Seller, Admin overviews, category distributions, featured creators, and product rating recalculations; explicit single & compound indexes are defined on all 6 Mongoose schemas. |
 | **4. JWT Verification & RBAC Middleware** | `src/middleware/auth.middleware.ts` exposes `verifyToken`, `verifyAdmin`, `verifySeller`, and `verifyBuyer` with full architectural documentation in [docs/AUTH_VERIFICATION.md](./docs/AUTH_VERIFICATION.md). |
 
@@ -66,7 +66,7 @@ This repository runs independently from the Next.js frontend client and acts as 
 
 ### Private Digital Asset Vault (Google Drive API v3)
 - **Upload Validation (`multer` + `validateUploadedDigitalFile`):** Stages uploads temporarily in an OS private temp directory (`0o700`), checks allowed extensions, blocks dangerous inner extensions (`.exe`, `.sh`, `.js`, `.php`, etc.), and verifies binary magic-byte / safe-SVG / full JSON signatures up to 50 MB before uploading a single byte to Google Drive.
-- **Zero-Dependency Private Drive Vault (`src/config/googleDrive.ts` + `src/services/storage.service.ts`):** Authenticates via OAuth 2.0 Refresh Token (`https://www.googleapis.com/auth/drive.file` least-privilege scope), auto-creates/reuses a private **`PixelMart Private Vault`** folder in your Google Drive (or uses an optional `GOOGLE_DRIVE_FOLDER_ID`), stores files strictly private (`gdrive/<fileId>.<ext>`), and removes temporary staging files immediately.
+- **Zero-Dependency Private Drive Vault (`src/config/02-integrations/googleDrive.ts` + `src/services/01-shared/storage.service.ts`):** Authenticates via OAuth 2.0 Refresh Token (`https://www.googleapis.com/auth/drive.file` least-privilege scope), auto-creates/reuses a private **`PixelMart Private Vault`** folder in your Google Drive (or uses an optional `GOOGLE_DRIVE_FOLDER_ID`), stores files strictly private (`gdrive/<fileId>.<ext>`), and removes temporary staging files immediately.
 - **Authorized Streaming & Auto-Cleanup on Rejection:** Buyer downloads (`/api/buyer/orders/:orderId/download/:productId`) require verified `paid` ownership and stream directly from Google Drive through Express with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store` (no Google Drive links or IDs are ever exposed). When an Admin **rejects** an unsold pending product (or rejects a replacement edit), the rejected file is permanently deleted from Google Drive immediately; approved files owned by existing paid buyers remain protected.
 
 ### Gemini AI Product Discovery
@@ -152,29 +152,24 @@ server/
 ├── package.json
 └── src/
     ├── config/
-    │   ├── db.ts                   # MongoDB connection & graceful disconnect
-    │   ├── env.ts                  # Zod-validated environment config & flags
-    │   ├── logger.ts               # Structured Pino logger
-    │   ├── googleDrive.ts          # Zero-dependency Google Drive API v3 OAuth client
-    │   ├── sslcommerz.ts           # SSLCommerz v4 init & validation API client
-    │   └── stripe.ts               # Singleton Stripe SDK client (STRIPE_SECRET_KEY)
-    ├── middleware/                 # auth, error, rateLimit, upload, validate
+    │   ├── 01-core/                # env.ts, db.ts, logger.ts
+    │   └── 02-integrations/        # stripe.ts, sslcommerz.ts, googleDrive.ts
+    ├── middleware/                 # auth, validate, rateLimit, upload, error + barrel
     ├── models/                     # user, category, product, order, payment, review
     ├── routes/
     │   ├── index.ts                # Pure barrel exports
     │   ├── router.ts               # Unified /api router aggregator
-    │   ├── schemas.ts              # Zod request validation schemas
-    │   ├── get/                    # public, buyer, seller, admin GET routes + barrel
-    │   ├── post/                   # public, buyer, seller, admin POST routes + barrel
-    │   ├── patch/                  # user, seller, admin PATCH routes + barrel
-    │   └── delete/                 # buyer, seller, admin DELETE routes + barrel
+    │   ├── 01-schemas/             # Domain Zod schemas (common, catalog, order, review, seller, admin, ai)
+    │   ├── 02-get/                 # public, buyer, seller, admin GET routes + barrel
+    │   ├── 03-post/                # public, buyer, seller, admin POST routes + barrel
+    │   ├── 04-patch/               # user, seller, admin PATCH routes + barrel
+    │   └── 05-delete/              # buyer, seller, admin DELETE routes + barrel
     ├── services/
-    │   ├── helper.ts               # Shared utilities (pagination, pricing split, slugify)
-    │   ├── storage.service.ts      # Private Google Drive upload, streaming & deletion service
-    │   ├── create/                 # Order (shared/Stripe/SSLCommerz), product, review, seller, AI & stream services
-    │   ├── read/                   # Public catalog/creators, buyer, seller, admin read & aggregation
-    │   ├── update/                 # Product, review, and user governance updates
-    │   └── delete/                 # Archive-safe product & review deletion
+    │   ├── 01-shared/              # helper.ts, storage.service.ts
+    │   ├── 02-create/              # 01-catalog/, 02-orders/, 03-reviews/, 04-sellers/, 05-ai/
+    │   ├── 03-read/                # Public catalog/creators, buyer, seller, admin read & aggregation
+    │   ├── 04-update/              # Product, review, and user governance updates
+    │   └── 05-delete/              # Archive-safe product & review deletion
     ├── types/                      # Self-contained backend TypeScript domain types
     ├── app.ts                      # Express app, CORS, security headers, rate limit, routes
     ├── server.ts                   # Server bootstrap & graceful shutdown
@@ -185,7 +180,7 @@ server/
 
 ## Environment Variables Setup
 
-Create `server/.env` using the minimal production-ready set below. During local development (`npm run dev`), `src/config/env.ts` automatically resolves `CLIENT_URL` (`http://localhost:3000`), `SERVER_URL` (`http://localhost:5000`), and `PORT` (`5000`). In both dev and prod, `BETTER_AUTH_URL` and all three `PAYMENT_*_URL` redirects are auto-derived from `CLIENT_URL`, and `AI_MODEL` (`gemma-4-26b-a4b-it`), `SSLCOMMERZ_IS_LIVE` (`false`), and `SSLCOMMERZ_USD_TO_BDT_RATE` (`120`) default cleanly in code (optional platform overrides still supported).
+Create `server/.env` using the minimal production-ready set below. During local development (`npm run dev`), `src/config/01-core/env.ts` automatically resolves `CLIENT_URL` (`http://localhost:3000`), `SERVER_URL` (`http://localhost:5000`), and `PORT` (`5000`). In both dev and prod, `BETTER_AUTH_URL` and all three `PAYMENT_*_URL` redirects are auto-derived from `CLIENT_URL`, and `AI_MODEL` (`gemma-4-26b-a4b-it`), `SSLCOMMERZ_IS_LIVE` (`false`), and `SSLCOMMERZ_USD_TO_BDT_RATE` (`120`) default cleanly in code (optional platform overrides still supported).
 
 ```env
 # Core (Required)

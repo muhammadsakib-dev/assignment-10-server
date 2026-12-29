@@ -1,26 +1,26 @@
 import { Router } from "express";
 import {
-  adminDeleteRouter,
-  buyerDeleteRouter,
-  sellerDeleteRouter,
-} from "./delete/index.js";
-import {
   adminGetRouter,
   buyerGetRouter,
   publicGetRouter,
   sellerGetRouter,
-} from "./get/index.js";
-import {
-  adminPatchRouter,
-  sellerPatchRouter,
-  userPatchRouter,
-} from "./patch/index.js";
+} from "./02-get/index.js";
 import {
   adminPostRouter,
   buyerPostRouter,
   publicPostRouter,
   sellerPostRouter,
-} from "./post/index.js";
+} from "./03-post/index.js";
+import {
+  adminPatchRouter,
+  sellerPatchRouter,
+  userPatchRouter,
+} from "./04-patch/index.js";
+import {
+  adminDeleteRouter,
+  buyerDeleteRouter,
+  sellerDeleteRouter,
+} from "./05-delete/index.js";
 
 export const apiRouter = Router();
 
