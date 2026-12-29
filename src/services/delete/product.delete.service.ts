@@ -24,10 +24,14 @@ async function safelyRemoveOrArchiveProduct(
     );
   }
 
+  const recentPendingCutoff = new Date(Date.now() - 30 * 60_000);
   const hasActiveOrPaidOrders = Boolean(
     await OrderModel.exists({
-      paymentStatus: { $in: ["paid", "pending"] },
       "items.productId": productObjectId,
+      $or: [
+        { paymentStatus: "paid" },
+        { paymentStatus: "pending", createdAt: { $gte: recentPendingCutoff } },
+      ],
     })
   );
 
@@ -36,6 +40,8 @@ async function safelyRemoveOrArchiveProduct(
     const pendingKey = product.pendingFileStorageKey;
     product.status = "archived";
     product.pendingFileStorageKey = undefined;
+    product.pendingFileType = undefined;
+    product.pendingFileSize = undefined;
     await product.save();
     if (pendingKey) {
       await deletePrivateFile(pendingKey);

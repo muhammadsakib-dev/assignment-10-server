@@ -23,6 +23,12 @@ const aiRateLimiter = createRateLimiter({
   message: "Too many AI recommendation requests. Please wait a minute.",
 });
 
+const gatewayCallbackRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 40,
+  message: "Too many payment callback requests. Please try again shortly.",
+});
+
 router.post(
   "/ai/recommendations",
   aiRateLimiter,
@@ -107,47 +113,66 @@ router.post("/payments/stripe/webhook", async (req, res) => {
   res.json({ success: true, data: result });
 });
 
-router.post("/payments/sslcommerz/success", async (req, res) => {
-  const payload =
-    typeof req.body === "object" && req.body !== null
-      ? (req.body as Record<string, unknown>)
-      : {};
-  const { redirectUrl } = await handleSslcommerzSuccessCallback(payload);
-  res.redirect(303, redirectUrl);
-});
+router.post(
+  "/payments/sslcommerz/success",
+  gatewayCallbackRateLimiter,
+  async (req, res) => {
+    const payload =
+      typeof req.body === "object" && req.body !== null
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const { redirectUrl } = await handleSslcommerzSuccessCallback(payload);
+    res.redirect(303, redirectUrl);
+  }
+);
 
-router.post("/payments/sslcommerz/fail", async (req, res) => {
-  const payload =
-    typeof req.body === "object" && req.body !== null
-      ? (req.body as Record<string, unknown>)
-      : {};
-  const cbToken =
-    typeof req.query.cb_token === "string" ? req.query.cb_token : "";
-  const { redirectUrl } = await handleSslcommerzFailCallback(payload, cbToken);
-  res.redirect(303, redirectUrl);
-});
+router.post(
+  "/payments/sslcommerz/fail",
+  gatewayCallbackRateLimiter,
+  async (req, res) => {
+    const payload =
+      typeof req.body === "object" && req.body !== null
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const cbToken =
+      typeof req.query.cb_token === "string" ? req.query.cb_token : "";
+    const { redirectUrl } = await handleSslcommerzFailCallback(
+      payload,
+      cbToken
+    );
+    res.redirect(303, redirectUrl);
+  }
+);
 
-router.post("/payments/sslcommerz/cancel", async (req, res) => {
-  const payload =
-    typeof req.body === "object" && req.body !== null
-      ? (req.body as Record<string, unknown>)
-      : {};
-  const cbToken =
-    typeof req.query.cb_token === "string" ? req.query.cb_token : "";
-  const { redirectUrl } = await handleSslcommerzCancelCallback(
-    payload,
-    cbToken
-  );
-  res.redirect(303, redirectUrl);
-});
+router.post(
+  "/payments/sslcommerz/cancel",
+  gatewayCallbackRateLimiter,
+  async (req, res) => {
+    const payload =
+      typeof req.body === "object" && req.body !== null
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const cbToken =
+      typeof req.query.cb_token === "string" ? req.query.cb_token : "";
+    const { redirectUrl } = await handleSslcommerzCancelCallback(
+      payload,
+      cbToken
+    );
+    res.redirect(303, redirectUrl);
+  }
+);
 
-router.post("/payments/sslcommerz/ipn", async (req, res) => {
-  const payload =
-    typeof req.body === "object" && req.body !== null
-      ? (req.body as Record<string, unknown>)
-      : {};
-  const result = await handleSslcommerzIpnCallback(payload);
-  res.json({ success: true, data: result });
-});
+router.post(
+  "/payments/sslcommerz/ipn",
+  gatewayCallbackRateLimiter,
+  async (req, res) => {
+    const payload =
+      typeof req.body === "object" && req.body !== null
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const result = await handleSslcommerzIpnCallback(payload);
+    res.json({ success: true, data: result });
+  }
+);
 
 export const publicPostRouter = router;

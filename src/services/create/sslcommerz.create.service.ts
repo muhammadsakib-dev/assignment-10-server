@@ -150,7 +150,7 @@ async function verifyAndFinalizeSslcommerzPayload(
   const tranId = extractCallbackField(payload, "tran_id");
   const valId = extractCallbackField(payload, "val_id");
 
-  if (!tranId || !valId) {
+  if (!tranId || !valId || !/^[a-zA-Z0-9_-]{6,120}$/.test(valId)) {
     return {
       ok: false,
       orderNumber: tranId,
@@ -394,6 +394,12 @@ export async function handleSslcommerzIpnCallback(
 
   if (statusParam === "VALID" || statusParam === "VALIDATED") {
     const result = await verifyAndFinalizeSslcommerzPayload(payload);
+    if (!result.ok && result.reason === "validation_unreachable") {
+      throw new AppError(
+        503,
+        "SSLCommerz validation service temporarily unreachable"
+      );
+    }
     return {
       received: true,
       status: result.ok ? "validated" : (result.reason ?? "validation_failed"),

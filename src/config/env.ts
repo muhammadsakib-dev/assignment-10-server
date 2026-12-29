@@ -4,7 +4,6 @@ import { z } from "zod";
 dotenv.config();
 
 const DEV_CLIENT_URL = "http://localhost:3000";
-const DEV_SERVER_URL = "http://localhost:5000";
 
 const emptyToUndefined = (val: unknown): unknown =>
   typeof val === "string" && val.trim() === "" ? undefined : val;
@@ -37,6 +36,7 @@ const isPlaceholderValue = (val: string): boolean => {
     trimmed.startsWith("<") ||
     lower.includes("your_dev_") ||
     lower.includes("your_prod_") ||
+    /(?:^|_)your_/i.test(trimmed) ||
     lower.includes("your-pixelmart-") ||
     lower.includes("placeholder") ||
     lower.includes("yourdomain.com") ||
@@ -44,15 +44,22 @@ const isPlaceholderValue = (val: string): boolean => {
   );
 };
 
+const isLoopbackHost = (hostname: string): boolean =>
+  hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+
 const isHttpsOrLocalLoopback = (rawUrl: string): boolean => {
   try {
     const parsed = new URL(rawUrl);
-    return (
-      parsed.protocol === "https:" ||
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "::1"
-    );
+    return parsed.protocol === "https:" || isLoopbackHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+};
+
+const isPublicHttpsUrl = (rawUrl: string): boolean => {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && !isLoopbackHost(parsed.hostname);
   } catch {
     return false;
   }
@@ -145,7 +152,29 @@ const rawEnvSchema = z.object({
     emptyToUndefined,
     z.string().trim().min(1).default("gemma-4-26b-a4b-it")
   ),
-  UPLOAD_STORAGE_DIR: z.preprocess(emptyToUndefined, z.string().optional()),
+  GOOGLE_DRIVE_CLIENT_ID: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().default("")
+  ),
+  GOOGLE_DRIVE_CLIENT_SECRET: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().default("")
+  ),
+  GOOGLE_DRIVE_REFRESH_TOKEN: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().default("")
+  ),
+  GOOGLE_DRIVE_FOLDER_ID: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .default("")
+      .refine(
+        (val) => isPlaceholderValue(val) || /^[a-zA-Z0-9_-]{10,128}$/.test(val),
+        "GOOGLE_DRIVE_FOLDER_ID must be a valid Google Drive folder ID"
+      )
+  ),
   SEED_ADMIN_EMAIL: z.preprocess(
     emptyToUndefined,
     z.string().email().optional()
@@ -166,6 +195,7 @@ export const isServerlessRuntime = Boolean(
 );
 
 const isProduction = parsedEnv.data.NODE_ENV === "production";
+const devServerUrl = `http://localhost:${parsedEnv.data.PORT}`;
 
 // Local development always uses localhost origins so .env stays production-ready
 const resolvedClientUrl = isProduction
@@ -176,19 +206,22 @@ const vercelHost =
   process.env.VERCEL_URL?.trim();
 const fallbackProdServerUrl = vercelHost
   ? `https://${vercelHost.replace(/^https?:\/\//i, "")}`
-  : DEV_SERVER_URL;
+  : devServerUrl;
 const resolvedServerUrl = isProduction
   ? (parsedEnv.data.SERVER_URL ?? fallbackProdServerUrl)
-  : DEV_SERVER_URL;
+  : devServerUrl;
 
 if (isProduction) {
   const prodOrigins = resolvedClientUrl
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+  const validateProdUrl = isServerlessRuntime
+    ? isPublicHttpsUrl
+    : isHttpsOrLocalLoopback;
 
   for (const origin of prodOrigins) {
-    if (!isHttpsOrLocalLoopback(origin) || isPlaceholderValue(origin)) {
+    if (!validateProdUrl(origin) || isPlaceholderValue(origin)) {
       throw new Error(
         `Invalid environment configuration: CLIENT_URL origin "${origin}" must be a valid non-placeholder https:// URL in production`
       );
@@ -196,7 +229,7 @@ if (isProduction) {
   }
 
   if (
-    !isHttpsOrLocalLoopback(resolvedServerUrl) ||
+    !validateProdUrl(resolvedServerUrl) ||
     isPlaceholderValue(resolvedServerUrl)
   ) {
     throw new Error(
@@ -246,3 +279,12 @@ export const sslcommerzMode: "live" | "sandbox" | "unconfigured" =
       ? "live"
       : "sandbox";
 export const isGeminiConfigured = !isPlaceholderValue(env.GEMINI_API_KEY);
+export const isGoogleDriveConfigured =
+  !isPlaceholderValue(env.GOOGLE_DRIVE_CLIENT_ID) &&
+  !isPlaceholderValue(env.GOOGLE_DRIVE_CLIENT_SECRET) &&
+  !isPlaceholderValue(env.GOOGLE_DRIVE_REFRESH_TOKEN);
+export const googleDriveFolderId: string | undefined = !isPlaceholderValue(
+  env.GOOGLE_DRIVE_FOLDER_ID
+)
+  ? env.GOOGLE_DRIVE_FOLDER_ID
+  : undefined;

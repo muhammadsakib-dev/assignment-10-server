@@ -113,7 +113,7 @@ export function globalErrorHandler(
       {
         err,
         method: req.method,
-        path: req.originalUrl,
+        path: req.path,
         statusCode,
       },
       "Unhandled server error"
@@ -122,7 +122,7 @@ export function globalErrorHandler(
     logger.warn(
       {
         method: req.method,
-        path: req.originalUrl,
+        path: req.path,
         statusCode,
         message,
       },

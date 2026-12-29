@@ -35,14 +35,26 @@ const productSchema = new Schema<IProduct>(
     },
     thumbnail: { type: String, required: true, trim: true },
     previewImages: { type: [String], default: [] },
-    // Hidden by default so private digital download keys never leak in public queries
+    // Hidden by default so private Google Drive file keys never leak in public queries;
+    // unset when Admin rejects an unsold product and deletes its deliverable from Google Drive.
     fileStorageKey: {
       type: String,
-      required: true,
+      required: false,
       select: false,
     },
     pendingFileStorageKey: {
       type: String,
+      select: false,
+    },
+    pendingFileType: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      select: false,
+    },
+    pendingFileSize: {
+      type: String,
+      trim: true,
       select: false,
     },
     fileType: { type: String, required: true, trim: true, uppercase: true },

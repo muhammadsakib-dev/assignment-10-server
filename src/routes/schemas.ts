@@ -19,9 +19,8 @@ function isPrivateOrLocalHost(hostname: string): boolean {
     lower === "::1" ||
     lower === "0:0:0:0:0:0:0:1" ||
     lower.startsWith("::ffff:") ||
-    lower.startsWith("fe80:") ||
-    lower.startsWith("fc") ||
-    lower.startsWith("fd")
+    /^fe[89ab][0-9a-f]:/.test(lower) ||
+    /^f[cd][0-9a-f]{2}:/.test(lower)
   ) {
     return true;
   }
@@ -69,6 +68,7 @@ const safeHttpUrlSchema = z
   }, "Must be a valid public http or https URL");
 
 const parseStringArrayInput = (val: unknown): unknown => {
+  if (val === undefined) return undefined;
   if (Array.isArray(val)) return val;
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -76,9 +76,9 @@ const parseStringArrayInput = (val: unknown): unknown => {
     if (trimmed.startsWith("[")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
-        return Array.isArray(parsed) ? parsed : [];
+        return Array.isArray(parsed) ? parsed : val;
       } catch {
-        return [];
+        return val;
       }
     }
     return trimmed
@@ -86,7 +86,7 @@ const parseStringArrayInput = (val: unknown): unknown => {
       .map((item) => item.trim())
       .filter(Boolean);
   }
-  return [];
+  return val;
 };
 
 const previewImagesArraySchema = z.preprocess(
@@ -126,7 +126,7 @@ export const userIdParamSchema = z.object({
 });
 
 export const paginationQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(10),
 });
 
@@ -155,7 +155,7 @@ export const exploreProductsQuerySchema = z
     sort: z
       .enum(["price_asc", "price_desc", "newest", "best_selling"])
       .default("newest"),
-    page: z.coerce.number().int().min(1).default(1),
+    page: z.coerce.number().int().min(1).max(1000).default(1),
     limit: z.coerce.number().int().min(1).max(48).default(12),
   })
   .refine(
@@ -291,37 +291,47 @@ export const aiRecommendationBodySchema = z.object({
 });
 
 // fileStorageKey is intentionally excluded from client schemas (always generated server-side by multer)
-export const createProductBodySchema = z.object({
-  name: z.string().trim().min(3).max(150),
-  categoryId: objectIdSchema,
-  shortDescription: z.string().trim().min(10).max(300),
-  fullDescription: z.string().trim().min(20).max(8000),
-  thumbnail: safeHttpUrlSchema,
-  previewImages: previewImagesArraySchema.default([]),
-  fileType: z.string().trim().min(1).max(20).optional(),
-  fileSize: z.string().trim().min(1).max(40).optional(),
-  regularPrice: z.coerce
-    .number()
-    .finite()
-    .positive("Regular price must be positive")
-    .max(MAX_PRODUCT_PRICE, `Price cannot exceed ${MAX_PRODUCT_PRICE}`),
-  discountPrice: z.preprocess(
-    (val) =>
-      val === "" ||
-      (typeof val === "string" && val.trim() === "") ||
-      val === undefined ||
-      val === null
-        ? undefined
-        : val,
-    z.coerce
+export const createProductBodySchema = z
+  .object({
+    name: z.string().trim().min(3).max(150),
+    categoryId: objectIdSchema,
+    shortDescription: z.string().trim().min(10).max(300),
+    fullDescription: z.string().trim().min(20).max(8000),
+    thumbnail: safeHttpUrlSchema,
+    previewImages: previewImagesArraySchema.default([]),
+    fileType: z.string().trim().min(1).max(20).optional(),
+    fileSize: z.string().trim().min(1).max(40).optional(),
+    regularPrice: z.coerce
       .number()
       .finite()
-      .positive("Discount price must be greater than 0")
-      .max(MAX_PRODUCT_PRICE)
-      .optional()
-  ),
-  tags: tagsArraySchema.default([]),
-});
+      .positive("Regular price must be positive")
+      .max(MAX_PRODUCT_PRICE, `Price cannot exceed ${MAX_PRODUCT_PRICE}`),
+    discountPrice: z.preprocess(
+      (val) =>
+        val === "" ||
+        (typeof val === "string" && val.trim() === "") ||
+        val === undefined ||
+        val === null
+          ? undefined
+          : val,
+      z.coerce
+        .number()
+        .finite()
+        .positive("Discount price must be greater than 0")
+        .max(MAX_PRODUCT_PRICE)
+        .optional()
+    ),
+    tags: tagsArraySchema.default([]),
+  })
+  .refine(
+    (data) =>
+      data.discountPrice === undefined ||
+      data.discountPrice < data.regularPrice,
+    {
+      message: "Discount price must be strictly lower than regular price",
+      path: ["discountPrice"],
+    }
+  );
 
 export const updateProductBodySchema = z.object({
   name: z.string().trim().min(3).max(150).optional(),

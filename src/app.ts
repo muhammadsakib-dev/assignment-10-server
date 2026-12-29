@@ -32,9 +32,10 @@ export function createApp(): express.Express {
     allowedHeaders: ["Content-Type", "Authorization"],
   });
   app.use((req, res, next) => {
+    const lowerPath = req.path.toLowerCase();
     if (
-      req.path.startsWith("/api/payments/sslcommerz/") ||
-      req.path === "/api/payments/stripe/webhook"
+      lowerPath.startsWith("/api/payments/sslcommerz/") ||
+      lowerPath === "/api/payments/stripe/webhook"
     ) {
       next();
       return;
@@ -80,7 +81,7 @@ export function createApp(): express.Express {
   // JSON-only body parsing for all standard API routes (preserve raw Buffer on Stripe webhook)
   const jsonParser = express.json({ limit: "1mb" });
   app.use((req, res, next) => {
-    if (req.path === "/api/payments/stripe/webhook") {
+    if (req.path.toLowerCase() === "/api/payments/stripe/webhook") {
       next();
       return;
     }

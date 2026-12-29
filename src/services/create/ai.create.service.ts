@@ -99,6 +99,7 @@ export async function loadApprovedCatalogForAi() {
     fileType: item.fileType,
     price:
       typeof item.discountPrice === "number" &&
+      item.discountPrice > 0 &&
       item.discountPrice < item.regularPrice
         ? item.discountPrice
         : item.regularPrice,
@@ -214,38 +215,41 @@ export async function generateAiProductRecommendations(query: string) {
   const ai = getGenAiClient();
 
   try {
-    const interaction = await ai.interactions.create({
-      model: env.AI_MODEL,
-      system_instruction: SYSTEM_INSTRUCTION,
-      input: userInput,
-      store: false,
-      generation_config: {
-        max_output_tokens: 600,
-        temperature: 0.3,
-      },
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            summary: { type: "string" },
-            recommendations: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  productId: { type: "string" },
-                  reason: { type: "string" },
+    const interaction = await ai.interactions.create(
+      {
+        model: env.AI_MODEL,
+        system_instruction: SYSTEM_INSTRUCTION,
+        input: userInput,
+        store: false,
+        generation_config: {
+          max_output_tokens: 600,
+          temperature: 0.3,
+        },
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              summary: { type: "string" },
+              recommendations: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    productId: { type: "string" },
+                    reason: { type: "string" },
+                  },
+                  required: ["productId", "reason"],
                 },
-                required: ["productId", "reason"],
               },
             },
+            required: ["summary", "recommendations"],
           },
-          required: ["summary", "recommendations"],
         },
       },
-    });
+      { signal: AbortSignal.timeout(30_000) }
+    );
 
     const rawText = interaction.output_text;
     if (!rawText) {

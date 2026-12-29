@@ -41,17 +41,6 @@ export async function toggleWishlistProduct(buyerId: string, productId: string) 
   const buyerObjectId = toObjectId(buyerId, "buyerId");
   const productObjectId = toObjectId(productId, "productId");
 
-  const product = await ProductModel.findOne({
-    _id: productObjectId,
-    status: "approved",
-  })
-    .select("_id")
-    .lean();
-
-  if (!product) {
-    throw new AppError(404, "Approved product not found");
-  }
-
   const user = await UserModel.findById(buyerObjectId).select("wishlist");
   if (!user) {
     throw new AppError(404, "User not found");
@@ -61,12 +50,24 @@ export async function toggleWishlistProduct(buyerId: string, productId: string) 
     (id) => id.toString() === productObjectId.toString()
   );
 
+  // Always allow removing previously saved items even if archived/rejected/deleted
   if (alreadySaved) {
     await UserModel.updateOne(
       { _id: buyerObjectId },
       { $pull: { wishlist: productObjectId } }
     );
     return { saved: false, productId };
+  }
+
+  const product = await ProductModel.findOne({
+    _id: productObjectId,
+    status: "approved",
+  })
+    .select("_id")
+    .lean();
+
+  if (!product) {
+    throw new AppError(404, "Approved product not found");
   }
 
   await UserModel.updateOne(
@@ -112,8 +113,16 @@ export async function adminChangeUserRole(
     await assertNotLastActiveAdmin(targetUserId);
   }
 
+  const targetObjectId = toObjectId(targetUserId, "userId");
+  const existingUser = await UserModel.findById(targetObjectId)
+    .select("role")
+    .lean();
+  if (!existingUser) {
+    throw new AppError(404, "User not found");
+  }
+
   const updated = await UserModel.findByIdAndUpdate(
-    toObjectId(targetUserId, "userId"),
+    targetObjectId,
     { $set: { role: newRole } },
     { new: true, runValidators: true }
   )
@@ -122,6 +131,17 @@ export async function adminChangeUserRole(
 
   if (!updated) {
     throw new AppError(404, "User not found");
+  }
+
+  // Archive active listings if a Seller's selling privileges are revoked
+  if (existingUser.role === "seller" && newRole !== "seller") {
+    await ProductModel.updateMany(
+      {
+        sellerId: targetObjectId,
+        status: { $in: ["approved", "pending"] },
+      },
+      { $set: { status: "archived" } }
+    );
   }
 
   invalidateBlockedSellersCache();
@@ -212,8 +232,7 @@ export async function adminReviewSellerApplication(
   }
 
   await user.save();
-  const { __v: _ignored, ...safeUser } = user.toObject();
-  return safeUser;
+  return UserModel.findById(user._id).select(SAFE_USER_FIELDS).lean();
 }
 
 export async function adminReviewSellerVerification(
@@ -244,6 +263,5 @@ export async function adminReviewSellerVerification(
     decision === "rejected" ? rejectionReason?.trim() : undefined;
 
   await user.save();
-  const { __v: _ignored, ...safeUser } = user.toObject();
-  return safeUser;
+  return UserModel.findById(user._id).select(SAFE_USER_FIELDS).lean();
 }

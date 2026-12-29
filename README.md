@@ -1,6 +1,6 @@
 # PixelMart — Digital Product Marketplace (Backend API Server)
 
-The standalone **Express 5 + TypeScript + MongoDB/Mongoose** REST API powering **PixelMart** — handling catalog discovery, cryptographic Better Auth JWT verification, strict 3-role RBAC, MongoDB aggregation analytics, durable private digital asset storage (GridFS), server-verified dual-gateway payments (**Stripe USD** + **SSLCommerz Bangladesh BDT**), and Gemini AI streaming recommendations.
+The standalone **Express 5 + TypeScript + MongoDB/Mongoose** REST API powering **PixelMart** — handling catalog discovery, cryptographic Better Auth JWT verification, strict 3-role RBAC, MongoDB aggregation analytics, private digital asset storage (**Google Drive API v3**), server-verified dual-gateway payments (**Stripe USD** + **SSLCommerz Bangladesh BDT**), and Gemini AI streaming recommendations.
 
 | Resource | Link |
 |---|---|
@@ -53,7 +53,6 @@ This repository runs independently from the Next.js frontend client and acts as 
 | `orders` | Order items, pricing/discount snapshot, 90/10 commission split, `paymentStatus` | `(buyerId, createdAt)`, `buyerEmail`, `(items.sellerId, paymentStatus, createdAt)`, `(paymentStatus, orderStatus, createdAt)`, sparse `stripeSessionId` |
 | `payments` | Verified Stripe and SSLCommerz payment records (no gateway secrets stored) | `orderId`, `(buyerId, createdAt)`, `(status, createdAt)` |
 | `reviews` | Verified purchaser reviews (1 per buyer per product) & moderation state | Unique `(productId, buyerId)`, `(productId, isRemoved, createdAt)`, `(sellerId, isRemoved, rating)`, `(buyerId, createdAt)` |
-| `private_assets` *(GridFS)* | Durable binary storage bucket for Seller-uploaded digital product deliverables | GridFS `filename` / `uploadDate` |
 
 ### Server-Verified Dual-Gateway Payment Lifecycle
 - **Stripe (International Cards · USD)** — Powered by `STRIPE_SECRET_KEY` plus optional server-to-server webhook (`STRIPE_WEBHOOK_SECRET`):
@@ -65,9 +64,10 @@ This repository runs independently from the Next.js frontend client and acts as 
   2. **`POST/GET /api/payments/sslcommerz/success | fail | cancel` & `POST /api/payments/sslcommerz/ipn`** — Scoped `urlencoded` callback routes exempt from browser CORS; performs strict **server-to-server validation** via SSLCommerz's `validationserverAPI.php` (`status`, `tran_id`, `value_a`, currency, amount) on success/IPN and verifies HMAC callback tokens (`cb_token`/`value_c`) before mutating order states on fail/cancel callbacks.
 - **Authenticated Gateway Availability (`GET /api/payments/gateways`)** — Protected by `verifyToken`; exposes non-sensitive readiness flags (`enabled`, `mode`, `currency`, `usdToBdtRate`) for the dedicated `/payment` page.
 
-### Private Digital Asset Vault (GridFS + Disk Fallback)
-- **Upload Validation (`multer` + `validateUploadedDigitalFile`):** Checks allowed extensions, blocks dangerous inner extensions (`.exe`, `.sh`, `.js`, `.php`, etc.), and verifies binary magic-byte / safe-SVG signatures up to 50 MB.
-- **Durable Delivery (`src/services/storage.service.ts`):** Persists uploaded assets in MongoDB GridFS (`private_assets` bucket) alongside local `UPLOAD_STORAGE_DIR` (defaults to `storage/private/`). Downloads (`/api/buyer/orders/:orderId/download/:productId`) require verified `paid` ownership and stream in order: **(1) GridFS → (2) Local disk (auto-backfilling GridFS) → (3) Safe demo manifest fallback** for seeded assets whose local stub files aren't on ephemeral hosts.
+### Private Digital Asset Vault (Google Drive API v3)
+- **Upload Validation (`multer` + `validateUploadedDigitalFile`):** Stages uploads temporarily in an OS private temp directory (`0o700`), checks allowed extensions, blocks dangerous inner extensions (`.exe`, `.sh`, `.js`, `.php`, etc.), and verifies binary magic-byte / safe-SVG / full JSON signatures up to 50 MB before uploading a single byte to Google Drive.
+- **Zero-Dependency Private Drive Vault (`src/config/googleDrive.ts` + `src/services/storage.service.ts`):** Authenticates via OAuth 2.0 Refresh Token (`https://www.googleapis.com/auth/drive.file` least-privilege scope), auto-creates/reuses a private **`PixelMart Private Vault`** folder in your Google Drive (or uses an optional `GOOGLE_DRIVE_FOLDER_ID`), stores files strictly private (`gdrive/<fileId>.<ext>`), and removes temporary staging files immediately.
+- **Authorized Streaming & Auto-Cleanup on Rejection:** Buyer downloads (`/api/buyer/orders/:orderId/download/:productId`) require verified `paid` ownership and stream directly from Google Drive through Express with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store` (no Google Drive links or IDs are ever exposed). When an Admin **rejects** an unsold pending product (or rejects a replacement edit), the rejected file is permanently deleted from Google Drive immediately; approved files owned by existing paid buyers remain protected.
 
 ### Gemini AI Product Discovery
 - **`POST /api/ai/recommendations`** — Structured JSON product recommendations grounded strictly in approved catalog items.
@@ -119,7 +119,7 @@ All routes are mounted under `/api`:
 | Package | Version | Purpose |
 |---|---|---|
 | `express` | `^5.3.0` | HTTP server and modular REST API routing |
-| `mongoose` | `^9.13.6` | MongoDB ODM, schemas, indexes, aggregations, and GridFS |
+| `mongoose` | `^9.13.6` | MongoDB ODM, schemas, indexes, and aggregations |
 | `jose` | `^6.3.1` | Cryptographic JWT / JWKS verification |
 | `better-auth` | `^1.7.30` | Shared authentication alignment and types |
 | `zod` | `^4.6.7` | Request and startup environment validation |
@@ -149,14 +149,13 @@ All routes are mounted under `/api`:
 server/
 ├── docs/
 │   └── AUTH_VERIFICATION.md        # Better Auth JWT + Express RBAC verification guide
-├── storage/
-│   └── private/                    # Local private digital asset directory (never static)
 ├── package.json
 └── src/
     ├── config/
     │   ├── db.ts                   # MongoDB connection & graceful disconnect
     │   ├── env.ts                  # Zod-validated environment config & flags
     │   ├── logger.ts               # Structured Pino logger
+    │   ├── googleDrive.ts          # Zero-dependency Google Drive API v3 OAuth client
     │   ├── sslcommerz.ts           # SSLCommerz v4 init & validation API client
     │   └── stripe.ts               # Singleton Stripe SDK client (STRIPE_SECRET_KEY)
     ├── middleware/                 # auth, error, rateLimit, upload, validate
@@ -170,8 +169,8 @@ server/
     │   ├── patch/                  # user, seller, admin PATCH routes + barrel
     │   └── delete/                 # buyer, seller, admin DELETE routes + barrel
     ├── services/
-    │   ├── helper.ts               # Shared utilities (pagination, pricing split, path safety)
-    │   ├── storage.service.ts      # MongoDB GridFS + private disk storage service
+    │   ├── helper.ts               # Shared utilities (pagination, pricing split, slugify)
+    │   ├── storage.service.ts      # Private Google Drive upload, streaming & deletion service
     │   ├── create/                 # Order (shared/Stripe/SSLCommerz), product, review, seller, AI & stream services
     │   ├── read/                   # Public catalog/creators, buyer, seller, admin read & aggregation
     │   ├── update/                 # Product, review, and user governance updates
@@ -194,6 +193,11 @@ CLIENT_URL=https://assignment-10-client-sigma.vercel.app
 SERVER_URL=https://assignment-10-server-chi-sage.vercel.app
 MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/pixelmart?retryWrites=true&w=majority
 BETTER_AUTH_SECRET=your_better_auth_secret_min_32_chars_matching_client
+
+# Private Digital Asset Storage (Google Drive API v3)
+GOOGLE_DRIVE_CLIENT_ID=your_google_oauth_client_id
+GOOGLE_DRIVE_CLIENT_SECRET=your_google_oauth_client_secret
+GOOGLE_DRIVE_REFRESH_TOKEN=your_google_drive_refresh_token
 
 # Integrations (Optional until enabled)
 STRIPE_SECRET_KEY=sk_test_your_stripe_secret_key
@@ -246,6 +250,6 @@ This backend supports both **Vercel Serverless** (zero-config Express via `expor
 2. **Environment Variables:** Configure the minimal Production env vars (`CLIENT_URL`, `SERVER_URL`, `MONGODB_URI`, `BETTER_AUTH_SECRET`, plus optional `STRIPE_SECRET_KEY`, `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `GEMINI_API_KEY`). On Vercel, `SERVER_URL` falls back safely to `https://$VERCEL_PROJECT_PRODUCTION_URL` / `https://$VERCEL_URL` if omitted; setting it explicitly is still recommended.
 3. **Origins & Secrets:** Ensure `CLIENT_URL` contains your exact deployed HTTPS frontend origin (comma-separated if multiple) — `BETTER_AUTH_URL` and all `PAYMENT_*_URL` redirects derive automatically from the first origin. `BETTER_AUTH_SECRET` and `MONGODB_URI` must match the Vercel client environment **exactly**.
 4. **MongoDB Atlas Network Access:** Whitelist `0.0.0.0/0` (or platform egress IPs) in MongoDB Atlas so serverless functions and hosted containers can connect.
-5. **Private Digital Asset Storage:** Seller uploads are persisted durably in **MongoDB GridFS (`private_assets`)**. On serverless runtimes, Multer stages uploads lazily in `/tmp/pixelmart-private` (`0o700`), deletes the temp file immediately after GridFS persistence, and never serves downloads from `/tmp`.
+5. **Private Digital Asset Storage (Google Drive):** Configure `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, and `GOOGLE_DRIVE_REFRESH_TOKEN` (scoped to `https://www.googleapis.com/auth/drive.file`). Multer stages uploads briefly in `/tmp/pixelmart-staging` (`0o700`), validates file signatures, uploads to your private **`PixelMart Private Vault`** folder in Google Drive, and removes the temp file immediately. Rejected unsold products automatically delete their files from Google Drive.
    - **Platform Upload Limit:** Vercel Serverless enforces a **4.5 MB** request-body limit; use **Render / Railway** if you need up to **50 MB** uploads through Express.
 6. **Health Check:** Confirm `GET /api/health` returns `{ success: true, data: { status: "healthy", database: "connected" } }` after deploy.

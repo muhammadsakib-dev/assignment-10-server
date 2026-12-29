@@ -108,6 +108,16 @@ export async function prepareAndCreatePendingOrder(
     throw new AppError(400, "Order total must be greater than zero");
   }
 
+  // Cancel stale/superseded pending checkouts for the same buyer & items to avoid duplicate pending orders
+  await OrderModel.updateMany(
+    {
+      buyerId: buyerObjectId,
+      paymentStatus: "pending",
+      "items.productId": { $in: productObjectIds },
+    },
+    { $set: { paymentStatus: "cancelled", orderStatus: "cancelled" } }
+  );
+
   const orderNumber = generateOrderNumber();
   const order = await OrderModel.create({
     orderNumber,
@@ -159,9 +169,30 @@ export async function finalizePaidOrderAtomic(params: {
   );
 
   if (!updatedOrder) {
-    return OrderModel.findById(params.orderId)
+    // Ensure idempotent Payment audit record exists even if a prior attempt crashed after marking Order paid
+    const existingPaid = await OrderModel.findById(params.orderId)
       .select("-items.commission -items.netEarnings -stripeSessionId -__v")
       .lean();
+    if (existingPaid && existingPaid.paymentStatus === "paid") {
+      await PaymentModel.findOneAndUpdate(
+        { transactionId: params.transactionId },
+        {
+          $setOnInsert: {
+            transactionId: params.transactionId,
+            orderId: existingPaid._id,
+            buyerId: existingPaid.buyerId,
+            gateway: params.gateway,
+            amount: roundCurrency(params.chargedAmount),
+            currency: params.chargedCurrency.toUpperCase(),
+            status: "paid",
+            validatedAt: new Date(),
+            gatewaySummary: params.gatewaySummary,
+          },
+        },
+        { upsert: true }
+      );
+    }
+    return existingPaid;
   }
 
   await PaymentModel.findOneAndUpdate(

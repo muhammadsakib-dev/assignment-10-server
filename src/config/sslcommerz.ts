@@ -228,8 +228,10 @@ export async function validateSslcommerzTransaction(
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err: unknown) {
+    // Log only error name/code rather than raw fetch error to avoid leaking store_passwd from query string
+    const errName = err instanceof Error ? err.name : "UnknownError";
     logger.error(
-      { err, valId, isLive: config.isLive },
+      { errName, isLive: config.isLive },
       "SSLCommerz validation API request failed"
     );
     throw new AppError(

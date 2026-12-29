@@ -86,7 +86,7 @@ export async function initiateStripeCheckout(
   if (!session.url || !session.url.startsWith("https://")) {
     await OrderModel.deleteOne({ _id: order._id });
     logger.error(
-      { orderNumber: order.orderNumber, sessionId: session.id },
+      { orderNumber: order.orderNumber },
       "Stripe Checkout session returned missing or invalid URL"
     );
     throw new AppError(
@@ -200,7 +200,7 @@ export async function verifyStripePaymentSession(
     ) {
       throw new AppError(404, "Payment session not found");
     }
-    logger.error({ err, sessionId }, "Failed to retrieve Stripe session");
+    logger.error({ err }, "Failed to retrieve Stripe session");
     throw new AppError(
       502,
       "Unable to verify payment session with Stripe right now."
@@ -278,6 +278,13 @@ export async function cancelPendingStripeOrder(
     };
   }
 
+  if (order.paymentGateway !== "stripe") {
+    throw new AppError(
+      400,
+      "Only pending Stripe orders can be cancelled through this endpoint"
+    );
+  }
+
   if (order.stripeSessionId) {
     try {
       const stripe = getStripeClient();
@@ -306,9 +313,13 @@ export async function cancelPendingStripeOrder(
         }
       }
     } catch (retrieveErr: unknown) {
-      logger.warn(
+      logger.error(
         { err: retrieveErr, orderNumber: order.orderNumber },
-        "Unable to retrieve Stripe Checkout session during order cancellation"
+        "Unable to verify Stripe Checkout session before cancelling order"
+      );
+      throw new AppError(
+        502,
+        "Unable to verify payment status with Stripe right now. Please retry cancellation shortly."
       );
     }
   }

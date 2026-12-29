@@ -27,8 +27,10 @@ export interface IProduct {
   fullDescription: string;
   thumbnail: string;
   previewImages: string[];
-  fileStorageKey: string;
+  fileStorageKey?: string;
   pendingFileStorageKey?: string;
+  pendingFileType?: string;
+  pendingFileSize?: string;
   fileType: string;
   fileSize: string;
   regularPrice: number;

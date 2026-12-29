@@ -1,13 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Response } from "express";
-import mongoose from "mongoose";
-import { isServerlessRuntime } from "../config/env.js";
+import { isGoogleDriveConfigured } from "../config/env.js";
+import {
+  buildGoogleDriveStorageKey,
+  deleteGoogleDriveFile,
+  downloadGoogleDriveFile,
+  parseGoogleDriveStorageKey,
+  uploadGoogleDriveFile,
+} from "../config/googleDrive.js";
 import { logger } from "../config/logger.js";
 import { AppError } from "../middleware/error.middleware.js";
-import { resolvePrivateFilePath } from "./helper.js";
-
-const PRIVATE_BUCKET_NAME = "private_assets";
 
 const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".zip": "application/zip",
@@ -26,19 +29,25 @@ const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".json": "application/json",
 };
 
-function getPrivateAssetsBucket(): mongoose.mongo.GridFSBucket | null {
-  const db = mongoose.connection.db;
-  if (!db) {
-    return null;
-  }
-  return new mongoose.mongo.GridFSBucket(db, {
-    bucketName: PRIVATE_BUCKET_NAME,
-  });
+function inferContentType(extOrKey: string): string {
+  const ext = extOrKey.startsWith(".")
+    ? extOrKey.toLowerCase()
+    : path.extname(extOrKey).toLowerCase();
+  return EXTENSION_CONTENT_TYPES[ext] ?? "application/octet-stream";
 }
 
-function inferContentType(fileKey: string): string {
-  const ext = path.extname(fileKey).toLowerCase();
-  return EXTENSION_CONTENT_TYPES[ext] ?? "application/octet-stream";
+function resolveSafeDownloadContentType(
+  ext: string,
+  upstreamContentType?: string
+): string {
+  if (
+    !upstreamContentType ||
+    ext.toLowerCase() === ".svg" ||
+    /svg|html|javascript/i.test(upstreamContentType)
+  ) {
+    return inferContentType(ext);
+  }
+  return upstreamContentType;
 }
 
 function sanitizeDownloadFilename(name: string): string {
@@ -49,11 +58,22 @@ function sanitizeDownloadFilename(name: string): string {
   return cleaned || "pixelmart-asset";
 }
 
+function applyPrivateDownloadHeaders(
+  res: Response,
+  safeDownloadName: string
+): void {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="${safeDownloadName}"`
+  );
+}
+
 function buildSeededDeliverableFallback(params: {
   productName: string;
   productSlug: string;
   fileType: string;
-  fileStorageKey: string;
 }): Buffer {
   const content = [
     "PixelMart Digital Deliverable",
@@ -61,75 +81,77 @@ function buildSeededDeliverableFallback(params: {
     `Slug: ${params.productSlug}`,
     `Format: ${params.fileType}`,
     "License: Verified single-buyer PixelMart marketplace download.",
-    "Note: This demo deliverable manifest was served because the original local stub file is not present on this deployment host.",
+    "Note: This demo deliverable manifest was served because this seeded demo catalog item has no uploaded binary in Google Drive.",
   ].join("\n");
   return Buffer.from(content, "utf8");
 }
 
-export async function persistPrivateFileToGridFs(
-  fileStorageKey: string,
-  localFilePath: string,
-  contentType?: string
-): Promise<void> {
-  const bucket = getPrivateAssetsBucket();
-  if (!bucket) {
-    throw new AppError(
-      503,
-      "Private asset storage is temporarily unavailable. Please try again."
+function ensureTxtDownloadFilename(name: string): string {
+  const ext = path.extname(name);
+  const base = ext ? name.slice(0, -ext.length) : name;
+  return `${base || "pixelmart-asset"}.txt`;
+}
+
+export function deriveUploadedFileMeta(
+  file: Express.Multer.File,
+  overrides?: { fileType?: string }
+): { fileType: string; fileSize: string } {
+  const derivedType = path
+    .extname(file.originalname)
+    .replace(".", "")
+    .toUpperCase();
+  const fileSize =
+    file.size >= 1024 * 1024
+      ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+      : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+
+  const fileType = overrides?.fileType?.trim() || derivedType;
+
+  if (!fileType || !fileSize) {
+    throw new AppError(400, "fileType and fileSize are required");
+  }
+
+  return { fileType, fileSize };
+}
+
+/**
+ * Uploads a validated Multer-staged deliverable directly to the private
+ * Google Drive vault and immediately deletes the temporary staging file.
+ */
+export async function uploadPrivateDeliverable(
+  file: Express.Multer.File
+): Promise<string> {
+  const safeFilename = path.basename(file.filename);
+  const ext = path.extname(safeFilename).toLowerCase();
+  const contentType = inferContentType(ext);
+
+  try {
+    if (!isGoogleDriveConfigured) {
+      throw new AppError(
+        503,
+        "Google Drive private storage is not configured on this server"
+      );
+    }
+
+    const fileBuffer = await fs.promises.readFile(file.path);
+    const driveFileId = await uploadGoogleDriveFile(
+      safeFilename,
+      fileBuffer,
+      contentType
     );
+    return buildGoogleDriveStorageKey(driveFileId, ext);
+  } finally {
+    await fs.promises.unlink(file.path).catch(() => undefined);
   }
-
-  const safeKey = path.basename(fileStorageKey);
-  const existingFiles = await bucket.find({ filename: safeKey }).toArray();
-  for (const existing of existingFiles) {
-    await bucket.delete(existing._id).catch(() => undefined);
-  }
-
-  const resolvedContentType =
-    contentType && contentType.trim().length > 0
-      ? contentType
-      : inferContentType(safeKey);
-
-  await new Promise<void>((resolve, reject) => {
-    const readStream = fs.createReadStream(localFilePath);
-    const uploadStream = bucket.openUploadStream(safeKey, {
-      metadata: {
-        contentType: resolvedContentType,
-      },
-    });
-
-    readStream.once("error", reject);
-    uploadStream.once("error", reject);
-    uploadStream.once("finish", () => resolve());
-
-    readStream.pipe(uploadStream);
-  });
 }
 
 export async function deletePrivateFile(fileStorageKey: string): Promise<void> {
-  const safeKey = path.basename(fileStorageKey);
-
-  try {
-    const bucket = getPrivateAssetsBucket();
-    if (bucket) {
-      const existingFiles = await bucket.find({ filename: safeKey }).toArray();
-      for (const existing of existingFiles) {
-        await bucket.delete(existing._id).catch(() => undefined);
-      }
-    }
-  } catch (err: unknown) {
-    logger.warn(
-      { err, fileStorageKey: safeKey },
-      "Non-fatal GridFS private asset cleanup miss"
-    );
+  const parsed = parseGoogleDriveStorageKey(fileStorageKey);
+  if (!parsed) {
+    return;
   }
 
-  try {
-    const localPath = resolvePrivateFilePath(safeKey);
-    await fs.promises.unlink(localPath);
-  } catch {
-    // Non-fatal cleanup miss for missing local artifact
-  }
+  await deleteGoogleDriveFile(parsed.fileId);
 }
 
 export interface AuthorizedDownloadPayload {
@@ -138,113 +160,128 @@ export interface AuthorizedDownloadPayload {
   productName: string;
   productSlug: string;
   fileType: string;
+  onDownloadReady?: () => Promise<void>;
+}
+
+function waitForDrainOrClose(res: Response): Promise<void> {
+  if (res.destroyed || res.closed || res.writableEnded) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const cleanup = (): void => {
+      res.off("drain", cleanup);
+      res.off("close", cleanup);
+      resolve();
+    };
+    res.once("drain", cleanup);
+    res.once("close", cleanup);
+  });
 }
 
 export async function streamAuthorizedPrivateFile(
   res: Response,
   params: AuthorizedDownloadPayload
 ): Promise<void> {
-  const safeKey = path.basename(params.fileStorageKey);
   const safeDownloadName = sanitizeDownloadFilename(params.downloadName);
+  const parsedDriveKey = parseGoogleDriveStorageKey(params.fileStorageKey);
 
-  res.setHeader("Cache-Control", "private, no-store");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader(
-    "Content-Disposition",
-    `attachment; filename="${safeDownloadName}"`
-  );
-
-  // Priority 1: Durable MongoDB GridFS private asset bucket
-  const bucket = getPrivateAssetsBucket();
-  if (bucket) {
-    try {
-      const matches = await bucket
-        .find({ filename: safeKey })
-        .sort({ uploadDate: -1 })
-        .limit(1)
-        .toArray();
-      const gridFile = matches[0];
-
-      if (gridFile) {
-        const rawMetaContentType =
-          typeof gridFile.metadata?.contentType === "string"
-            ? gridFile.metadata.contentType
-            : undefined;
-        const safeContentType =
-          !rawMetaContentType ||
-          safeKey.toLowerCase().endsWith(".svg") ||
-          /svg|html/i.test(rawMetaContentType)
-            ? inferContentType(safeKey)
-            : rawMetaContentType;
-        res.setHeader("Content-Type", safeContentType);
-        res.setHeader("Content-Length", String(gridFile.length));
-
-        await new Promise<void>((resolve, reject) => {
-          const downloadStream = bucket.openDownloadStream(gridFile._id);
-          downloadStream.once("error", reject);
-          res.once("close", () => {
-            if (!downloadStream.destroyed) {
-              downloadStream.destroy();
-            }
-            resolve();
-          });
-          downloadStream.once("end", resolve);
-          downloadStream.pipe(res);
-        });
-        return;
-      }
-    } catch (err: unknown) {
-      logger.error(
-        { err, fileStorageKey: safeKey },
-        "Failed while streaming private asset from GridFS"
+  if (parsedDriveKey) {
+    if (!isGoogleDriveConfigured) {
+      throw new AppError(
+        503,
+        "Google Drive private storage is not configured on this server"
       );
-      if (res.headersSent) {
-        res.end();
-        return;
-      }
-    }
-  }
-
-  // Priority 2: Local private disk (non-serverless only; auto-backfills GridFS in background)
-  if (!isServerlessRuntime) {
-    const localPath = resolvePrivateFilePath(safeKey);
-    let localReadable = false;
-    try {
-      await fs.promises.access(localPath, fs.constants.R_OK);
-      localReadable = true;
-    } catch {
-      localReadable = false;
     }
 
-    if (localReadable) {
-      void persistPrivateFileToGridFs(safeKey, localPath).catch(
-        (err: unknown) => {
-          logger.warn(
-            { err, fileStorageKey: safeKey },
-            "Background GridFS backfill skipped for local private file"
-          );
-        }
+    const driveObject = await downloadGoogleDriveFile(parsedDriveKey.fileId);
+    if (!driveObject) {
+      throw new AppError(
+        404,
+        "Digital asset file could not be found in private Google Drive storage"
       );
-      res.setHeader("Content-Type", inferContentType(safeKey));
-      await new Promise<void>((resolve, reject) => {
-        res.download(localPath, safeDownloadName, (err) => {
-          if (err && !res.headersSent) {
-            reject(err);
-            return;
-          }
-          resolve();
-        });
-      });
+    }
+
+    if (res.destroyed || res.closed) {
+      await driveObject.body.cancel().catch(() => undefined);
       return;
     }
+
+    if (params.onDownloadReady) {
+      await params.onDownloadReady().catch(() => undefined);
+    }
+
+    if (res.destroyed || res.closed) {
+      await driveObject.body.cancel().catch(() => undefined);
+      return;
+    }
+
+    applyPrivateDownloadHeaders(res, safeDownloadName);
+    res.setHeader(
+      "Content-Type",
+      resolveSafeDownloadContentType(
+        parsedDriveKey.extension,
+        driveObject.contentType
+      )
+    );
+    if (driveObject.contentLength) {
+      res.setHeader("Content-Length", driveObject.contentLength);
+    }
+
+    const reader = driveObject.body.getReader();
+    let clientClosed = false;
+    const handleClose = (): void => {
+      clientClosed = true;
+      void reader.cancel().catch(() => undefined);
+    };
+    res.once("close", handleClose);
+
+    try {
+      while (!clientClosed && !res.destroyed && !res.closed) {
+        const { done, value } = await reader.read();
+        if (done || clientClosed || res.destroyed || res.closed) break;
+        if (!value || value.byteLength === 0) continue;
+
+        const chunk = Buffer.from(
+          value.buffer,
+          value.byteOffset,
+          value.byteLength
+        );
+        const canContinue = res.write(chunk);
+        if (!canContinue && !clientClosed && !res.destroyed && !res.closed) {
+          await waitForDrainOrClose(res);
+        }
+      }
+      if (!clientClosed && !res.destroyed && !res.closed && !res.writableEnded) {
+        res.end();
+      } else if (clientClosed || res.destroyed || res.closed) {
+        await reader.cancel().catch(() => undefined);
+      }
+    } catch (err: unknown) {
+      await reader.cancel().catch(() => undefined);
+      logger.error(
+        { err, productSlug: params.productSlug },
+        "Interrupted while streaming private asset from Google Drive"
+      );
+      if (!res.destroyed) {
+        res.destroy();
+      }
+    } finally {
+      res.off("close", handleClose);
+      reader.releaseLock();
+    }
+    return;
   }
 
-  // Priority 3: Graceful demo deliverable manifest fallback for seeded assets
+  // Graceful demo deliverable manifest fallback exclusively for legacy seeded catalog assets
+  if (params.onDownloadReady) {
+    await params.onDownloadReady().catch(() => undefined);
+  }
   logger.warn(
-    { fileStorageKey: safeKey, productSlug: params.productSlug },
-    "Private file missing from GridFS and local disk; serving demo deliverable fallback"
+    { productSlug: params.productSlug },
+    "Seeded catalog asset has no Google Drive file; serving demo deliverable manifest"
   );
   const fallbackBuffer = buildSeededDeliverableFallback(params);
+  applyPrivateDownloadHeaders(res, ensureTxtDownloadFilename(safeDownloadName));
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Content-Length", String(fallbackBuffer.length));
   res.send(fallbackBuffer);

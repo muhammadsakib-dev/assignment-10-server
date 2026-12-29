@@ -1,8 +1,6 @@
 import crypto from "node:crypto";
-import path from "node:path";
 import mongoose from "mongoose";
 import { AppError } from "../middleware/error.middleware.js";
-import { PRIVATE_STORAGE_DIR } from "../middleware/upload.middleware.js";
 import { ProductModel, ReviewModel, UserModel } from "../models/index.js";
 import type { PaginationMeta } from "../types/index.js";
 
@@ -122,19 +120,6 @@ export async function recalculateProductRating(
   });
 }
 
-export function resolvePrivateFilePath(fileStorageKey: string): string {
-  // Prevent directory traversal attacks by strictly normalizing to basename within private dir
-  const safeName = path.basename(fileStorageKey);
-  const resolved = path.resolve(PRIVATE_STORAGE_DIR, safeName);
-  const privatePrefix = PRIVATE_STORAGE_DIR.endsWith(path.sep)
-    ? PRIVATE_STORAGE_DIR
-    : `${PRIVATE_STORAGE_DIR}${path.sep}`;
-  if (!resolved.startsWith(privatePrefix)) {
-    throw new AppError(400, "Invalid file storage key");
-  }
-  return resolved;
-}
-
 export function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -158,7 +143,6 @@ export async function getBlockedSellerIds(): Promise<mongoose.Types.ObjectId[]> 
     return blockedSellersCache.ids;
   }
   const ids = await UserModel.find({
-    role: "seller",
     accountStatus: "blocked",
   }).distinct("_id");
   blockedSellersCache = {

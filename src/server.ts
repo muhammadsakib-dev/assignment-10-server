@@ -4,6 +4,7 @@ import { connectDatabase, disconnectDatabase } from "./config/db.js";
 import {
   env,
   isGeminiConfigured,
+  isGoogleDriveConfigured,
   isServerlessRuntime,
   isSslcommerzConfigured,
   isStripeConfigured,
@@ -32,6 +33,7 @@ async function startServer(): Promise<void> {
           ? `configured (${sslcommerzMode})`
           : "not_configured",
         ai: isGeminiConfigured ? "configured" : "not_configured",
+        googleDrive: isGoogleDriveConfigured ? "configured" : "not_configured",
       },
       "PixelMart API server is listening"
     );
@@ -46,12 +48,13 @@ async function shutdown(signal: string, exitCode = 0): Promise<void> {
 
   const forceExitTimer = setTimeout(() => {
     logger.warn({ signal }, "Forced shutdown after timeout");
+    httpServer?.closeAllConnections?.();
     process.exit(exitCode);
   }, 10_000);
   forceExitTimer.unref();
 
   if (httpServer) {
-    httpServer.closeAllConnections?.();
+    httpServer.closeIdleConnections?.();
     await new Promise<void>((resolve) => {
       httpServer?.close(() => resolve());
     });

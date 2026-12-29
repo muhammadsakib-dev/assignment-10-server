@@ -75,6 +75,7 @@ export async function getAdminOverview() {
       },
     ]),
     UserModel.aggregate([
+      { $match: { createdAt: { $type: "date" } } },
       {
         $group: {
           _id: {

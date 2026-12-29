@@ -1,5 +1,9 @@
 import { Router } from "express";
 import { verifyBuyer, verifyToken } from "../../middleware/auth.middleware.js";
+import {
+  createRateLimiter,
+  keyByUserOrIp,
+} from "../../middleware/rateLimit.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   getAuthenticatedUserProfile,
@@ -21,6 +25,13 @@ import {
 } from "../schemas.js";
 
 const router = Router();
+
+const downloadRateLimiter = createRateLimiter({
+  windowMs: 10 * 60_000,
+  maxRequests: 30,
+  message: "Too many download requests. Please wait a few minutes.",
+  keyGenerator: keyByUserOrIp,
+});
 
 router.get("/users/me", verifyToken, async (req: AuthenticatedRequest, res) => {
   const user = await getAuthenticatedUserProfile(req.user!.id);
@@ -88,6 +99,7 @@ router.get(
   "/buyer/orders/:orderId/download/:productId",
   verifyToken,
   verifyBuyer,
+  downloadRateLimiter,
   validateRequest({ params: orderDownloadParamSchema }),
   async (req: AuthenticatedRequest, res) => {
     const { orderId, productId } = res.locals.validatedParams as {

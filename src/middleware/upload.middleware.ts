@@ -4,20 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
-import { env, isServerlessRuntime } from "../config/env.js";
 import { AppError } from "./error.middleware.js";
 
-export const PRIVATE_STORAGE_DIR = env.UPLOAD_STORAGE_DIR
-  ? path.resolve(env.UPLOAD_STORAGE_DIR)
-  : isServerlessRuntime
-    ? path.join(os.tmpdir(), "pixelmart-private")
-    : path.resolve(process.cwd(), "storage", "private");
+const UPLOAD_STAGING_DIR = path.join(os.tmpdir(), "pixelmart-staging");
 
-function ensurePrivateStorageDir(): string {
-  if (!fs.existsSync(PRIVATE_STORAGE_DIR)) {
-    fs.mkdirSync(PRIVATE_STORAGE_DIR, { recursive: true, mode: 0o700 });
+function ensureUploadStagingDir(): string {
+  if (!fs.existsSync(UPLOAD_STAGING_DIR)) {
+    fs.mkdirSync(UPLOAD_STAGING_DIR, { recursive: true, mode: 0o700 });
   }
-  return PRIVATE_STORAGE_DIR;
+  return UPLOAD_STAGING_DIR;
 }
 
 const ALLOWED_EXTENSIONS = new Set<string>([
@@ -132,7 +127,7 @@ function matchesBinarySignature(ext: string, buffer: Buffer): boolean | null {
 }
 
 const UNSAFE_SVG_PATTERN =
-  /<(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet|meta|link|base|animate|set|handler|style)\b|<\/(?:[a-z0-9_-]+:)?script\b|<!entity\b|<!doctype[^>]*\[|&#|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg|application\/)|\bon[a-z]+\s*=|(?:xlink:)?href\s*=\s*["']?\s*(?:javascript:|vbscript:|data\s*:\s*(?:text|application)|https?:|\/\/)/i;
+  /<(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet|meta|link|base|animate|set|handler|style)\b|<\/(?:[a-z0-9_-]+:)?script\b|<!doctype\b|<!entity\b|<!\[cdata\[|<\?|&#|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg|application\/)|\bon[a-z]+\s*=|(?:[a-z0-9_-]+:)?href\s*=\s*["']?\s*(?!#)/i;
 
 function isValidSafeTextAsset(ext: string, text: string): boolean {
   if (text.includes("\0")) return false;
@@ -149,7 +144,11 @@ function isValidSafeTextAsset(ext: string, text: string): boolean {
     }
   }
   if (ext === ".svg") {
-    const withoutComments = cleaned.replace(/<!--[\s\S]*?-->/g, "");
+    const withoutXmlProlog = cleaned.replace(
+      /^<\?xml\s+version=["']1\.[01]["'](?:\s+encoding=["'][a-z0-9._-]+["'])?(?:\s+standalone=["'](?:yes|no)["'])?\s*\?>/i,
+      ""
+    );
+    const withoutComments = withoutXmlProlog.replace(/<!--[\s\S]*?-->/g, "");
     const hasSvgTag = /<svg[\s>]/i.test(withoutComments);
     return hasSvgTag && !UNSAFE_SVG_PATTERN.test(withoutComments);
   }
@@ -159,9 +158,9 @@ function isValidSafeTextAsset(ext: string, text: string): boolean {
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
     try {
-      cb(null, ensurePrivateStorageDir());
+      cb(null, ensureUploadStagingDir());
     } catch {
-      cb(new AppError(500, "Private upload storage is unavailable"), "");
+      cb(new AppError(500, "Private upload staging storage is unavailable"), "");
     }
   },
   filename: (_req, file, cb) => {

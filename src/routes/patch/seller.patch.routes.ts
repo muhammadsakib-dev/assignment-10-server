@@ -1,7 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
 import { Router } from "express";
-import { isServerlessRuntime } from "../../config/env.js";
 import { verifySeller, verifyToken } from "../../middleware/auth.middleware.js";
 import {
   createRateLimiter,
@@ -13,9 +10,11 @@ import {
 } from "../../middleware/upload.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
+  assertSellerCanEditProduct,
   deletePrivateFile,
-  persistPrivateFileToGridFs,
+  deriveUploadedFileMeta,
   updateSellerProduct,
+  uploadPrivateDeliverable,
 } from "../../services/index.js";
 import type {
   AuthenticatedRequest,
@@ -45,32 +44,22 @@ router.patch(
     const { id } = res.locals.validatedParams as { id: string };
     const body = req.body as Omit<UpdateProductInput, "fileStorageKey">;
 
-    const uploadedFileFields: Partial<UpdateProductInput> = req.file
-      ? {
-          fileStorageKey: req.file.filename,
-          fileType:
-            body.fileType ??
-            path.extname(req.file.originalname).replace(".", "").toUpperCase(),
-          fileSize:
-            body.fileSize ??
-            (req.file.size >= 1024 * 1024
-              ? `${(req.file.size / (1024 * 1024)).toFixed(2)} MB`
-              : `${Math.max(1, Math.round(req.file.size / 1024))} KB`),
-        }
-      : {};
+    // Verify ownership & non-archived state BEFORE uploading anything to Google Drive
+    await assertSellerCanEditProduct(req.user!.id, id);
+
+    let uploadedStorageKey: string | undefined;
+    let uploadedFileFields: Partial<UpdateProductInput> = {};
 
     if (req.file) {
-      try {
-        await persistPrivateFileToGridFs(
-          req.file.filename,
-          req.file.path,
-          req.file.mimetype
-        );
-      } finally {
-        if (isServerlessRuntime) {
-          await fs.promises.unlink(req.file.path).catch(() => undefined);
-        }
-      }
+      const { fileType, fileSize } = deriveUploadedFileMeta(req.file, {
+        fileType: body.fileType,
+      });
+      uploadedStorageKey = await uploadPrivateDeliverable(req.file);
+      uploadedFileFields = {
+        fileStorageKey: uploadedStorageKey,
+        fileType,
+        fileSize,
+      };
     }
 
     let updated: Awaited<ReturnType<typeof updateSellerProduct>>;
@@ -80,11 +69,12 @@ router.patch(
         ...uploadedFileFields,
       });
     } catch (err: unknown) {
-      if (req.file) {
-        await deletePrivateFile(req.file.filename);
+      if (uploadedStorageKey) {
+        await deletePrivateFile(uploadedStorageKey);
       }
       throw err;
     }
+
     res.json({
       success: true,
       data: updated,

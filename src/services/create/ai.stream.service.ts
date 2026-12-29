@@ -109,6 +109,11 @@ export async function streamAiProductRecommendations(params: {
     catalog: compactCatalog,
   });
 
+  const timeoutSignal = AbortSignal.timeout(45_000);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
+
   try {
     const stream = await ai.interactions.create(
       {
@@ -122,7 +127,7 @@ export async function streamAiProductRecommendations(params: {
           temperature: 0.35,
         },
       },
-      signal ? { signal } : undefined
+      { signal: combinedSignal }
     );
 
     let pendingBuffer = "";
@@ -132,6 +137,13 @@ export async function streamAiProductRecommendations(params: {
 
     for await (const event of stream) {
       if (signal?.aborted) break;
+
+      if ((event as { event_type?: string }).event_type === "error") {
+        throw new AppError(
+          503,
+          "AI assistant encountered an upstream stream error. Please try again."
+        );
+      }
 
       if (event.event_type === "step.delta" && event.delta?.type === "text") {
         const chunk = event.delta.text ?? "";
@@ -191,9 +203,11 @@ export async function streamAiProductRecommendations(params: {
       hydrated = findFallbackCatalogMatches(query, compactCatalog, productById);
     }
 
-    if (emittedTextCount === 0 && hydrated.length > 0) {
+    if (emittedTextCount === 0) {
       callbacks.onDelta(
-        "Here are the closest PixelMart digital assets matching your request:"
+        hydrated.length > 0
+          ? "Here are the closest PixelMart digital assets matching your request:"
+          : "I couldn't find an exact match in our catalog right now. Try describing the category, format, or style you need."
       );
     }
 

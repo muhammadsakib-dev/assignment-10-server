@@ -260,6 +260,9 @@ export async function exploreApprovedProducts(
           {
             $project: {
               fileStorageKey: 0,
+              pendingFileStorageKey: 0,
+              pendingFileType: 0,
+              pendingFileSize: 0,
               rejectionReason: 0,
               __v: 0,
             },

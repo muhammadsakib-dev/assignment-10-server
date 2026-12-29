@@ -1,7 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
 import { Router } from "express";
-import { isServerlessRuntime } from "../../config/env.js";
 import { verifySeller, verifyToken } from "../../middleware/auth.middleware.js";
 import { AppError } from "../../middleware/error.middleware.js";
 import {
@@ -16,8 +13,9 @@ import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   createSellerProduct,
   deletePrivateFile,
-  persistPrivateFileToGridFs,
+  deriveUploadedFileMeta,
   submitSellerVerification,
+  uploadPrivateDeliverable,
 } from "../../services/index.js";
 import type {
   AuthenticatedRequest,
@@ -75,45 +73,25 @@ router.post(
       fileSize?: string;
     };
 
-    const derivedType = path
-      .extname(req.file.originalname)
-      .replace(".", "")
-      .toUpperCase();
-    const derivedSize =
-      req.file.size >= 1024 * 1024
-        ? `${(req.file.size / (1024 * 1024)).toFixed(2)} MB`
-        : `${Math.max(1, Math.round(req.file.size / 1024))} KB`;
+    const { fileType, fileSize } = deriveUploadedFileMeta(req.file, {
+      fileType: body.fileType,
+    });
 
-    const fileType = body.fileType ?? derivedType;
-    const fileSize = body.fileSize ?? derivedSize;
-    if (!fileType || !fileSize) {
-      throw new AppError(400, "fileType and fileSize are required");
-    }
-
-    try {
-      await persistPrivateFileToGridFs(
-        req.file.filename,
-        req.file.path,
-        req.file.mimetype
-      );
-    } finally {
-      if (isServerlessRuntime) {
-        await fs.promises.unlink(req.file.path).catch(() => undefined);
-      }
-    }
+    const fileStorageKey = await uploadPrivateDeliverable(req.file);
 
     let product: Awaited<ReturnType<typeof createSellerProduct>>;
     try {
       product = await createSellerProduct(req.user!.id, {
         ...body,
-        fileStorageKey: req.file.filename,
+        fileStorageKey,
         fileType,
         fileSize,
       });
     } catch (err: unknown) {
-      await deletePrivateFile(req.file.filename);
+      await deletePrivateFile(fileStorageKey);
       throw err;
     }
+
     res.status(201).json({
       success: true,
       data: product,

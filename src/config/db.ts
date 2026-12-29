@@ -49,9 +49,8 @@ export async function connectDatabase(): Promise<void> {
         logger.info({ database: conn.connection.name }, "Connected to MongoDB");
         return conn;
       })
-      .catch((err: unknown) => {
+      .finally(() => {
         pendingConnection = null;
-        throw err;
       });
   }
 

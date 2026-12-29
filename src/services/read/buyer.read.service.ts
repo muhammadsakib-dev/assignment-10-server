@@ -1,3 +1,4 @@
+import path from "node:path";
 import { AppError } from "../../middleware/error.middleware.js";
 import {
   OrderModel,
@@ -184,18 +185,11 @@ export async function prepareAuthorizedDownload(
     throw new AppError(404, "Digital asset file is unavailable");
   }
 
-  await OrderModel.updateOne(
-    { _id: orderObjectId, "items.productId": productObjectId },
-    { $set: { "items.$.lastDownloadedAt": new Date() } }
-  );
-
   const sanitizedBase = product.name
     .replace(/[^a-zA-Z0-9-_ ]/g, "")
     .trim()
     .replace(/\s+/g, "-");
-  const ext = product.fileStorageKey.includes(".")
-    ? `.${product.fileStorageKey.split(".").pop()}`
-    : "";
+  const ext = path.extname(product.fileStorageKey);
 
   return {
     fileStorageKey: product.fileStorageKey,
@@ -203,6 +197,12 @@ export async function prepareAuthorizedDownload(
     productName: product.name,
     productSlug: product.slug,
     fileType: product.fileType,
+    onDownloadReady: async () => {
+      await OrderModel.updateOne(
+        { _id: orderObjectId, "items.productId": productObjectId },
+        { $set: { "items.$.lastDownloadedAt": new Date() } }
+      );
+    },
   };
 }
 
@@ -284,7 +284,8 @@ export async function getBuyerWishlist(buyerId: string) {
           ? { sellerId: { $nin: blockedSellerIds } }
           : {}),
       },
-      select: "-fileStorageKey -rejectionReason -__v",
+      select:
+        "-fileStorageKey -pendingFileStorageKey -pendingFileType -pendingFileSize -rejectionReason -__v",
       populate: [
         { path: "categoryId", select: "name slug" },
         {

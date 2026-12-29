@@ -159,15 +159,21 @@ export async function getSellerProducts(
   }
 
   const skip = (page - 1) * limit;
-  const [items, totalCount] = await Promise.all([
+  const [rawItems, totalCount] = await Promise.all([
     ProductModel.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
+      .select("+fileStorageKey")
       .populate("categoryId", "name slug")
       .lean(),
     ProductModel.countDocuments(filter),
   ]);
+
+  const items = rawItems.map(({ fileStorageKey, ...publicFields }) => ({
+    ...publicFields,
+    hasDeliverableFile: Boolean(fileStorageKey),
+  }));
 
   return {
     items,
