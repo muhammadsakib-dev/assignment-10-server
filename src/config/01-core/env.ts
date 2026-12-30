@@ -1,12 +1,27 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { z } from "zod";
 
-dotenv.config();
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(currentDir, "../../../.env") });
 
 const DEV_CLIENT_URL = "http://localhost:3000";
 
 const emptyToUndefined = (val: unknown): unknown =>
   typeof val === "string" && val.trim() === "" ? undefined : val;
+
+const cleanEnvSecret = (val: unknown): unknown => {
+  if (typeof val !== "string") return val;
+  let trimmed = val.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed === "" ? undefined : trimmed;
+};
 
 const isPlaceholderValue = (val: string): boolean => {
   const trimmed = val.trim();
@@ -118,19 +133,19 @@ const rawEnvSchema = z.object({
     z.string().trim().min(1).default("gemma-4-26b-a4b-it")
   ),
   GOOGLE_DRIVE_CLIENT_ID: z.preprocess(
-    emptyToUndefined,
+    cleanEnvSecret,
     z.string().trim().default("")
   ),
   GOOGLE_DRIVE_CLIENT_SECRET: z.preprocess(
-    emptyToUndefined,
+    cleanEnvSecret,
     z.string().trim().default("")
   ),
   GOOGLE_DRIVE_REFRESH_TOKEN: z.preprocess(
-    emptyToUndefined,
+    cleanEnvSecret,
     z.string().trim().default("")
   ),
   GOOGLE_DRIVE_FOLDER_ID: z.preprocess(
-    emptyToUndefined,
+    cleanEnvSecret,
     z
       .string()
       .trim()
@@ -234,10 +249,19 @@ export const stripeMode: "test" | "live" | "unconfigured" = !isStripeConfigured
     ? "live"
     : "test";
 export const isGeminiConfigured = !isPlaceholderValue(env.GEMINI_API_KEY);
-export const isGoogleDriveConfigured =
-  !isPlaceholderValue(env.GOOGLE_DRIVE_CLIENT_ID) &&
-  !isPlaceholderValue(env.GOOGLE_DRIVE_CLIENT_SECRET) &&
-  !isPlaceholderValue(env.GOOGLE_DRIVE_REFRESH_TOKEN);
+export const missingGoogleDriveEnvVars: readonly string[] = [
+  isPlaceholderValue(env.GOOGLE_DRIVE_CLIENT_ID)
+    ? "GOOGLE_DRIVE_CLIENT_ID"
+    : null,
+  isPlaceholderValue(env.GOOGLE_DRIVE_CLIENT_SECRET)
+    ? "GOOGLE_DRIVE_CLIENT_SECRET"
+    : null,
+  isPlaceholderValue(env.GOOGLE_DRIVE_REFRESH_TOKEN)
+    ? "GOOGLE_DRIVE_REFRESH_TOKEN"
+    : null,
+].filter((name): name is string => name !== null);
+
+export const isGoogleDriveConfigured = missingGoogleDriveEnvVars.length === 0;
 export const googleDriveFolderId: string | undefined = !isPlaceholderValue(
   env.GOOGLE_DRIVE_FOLDER_ID
 )

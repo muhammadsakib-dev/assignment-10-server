@@ -1,4 +1,9 @@
-import { env, googleDriveFolderId, isGoogleDriveConfigured } from "../01-core/env.js";
+import {
+  env,
+  googleDriveFolderId,
+  isGoogleDriveConfigured,
+  missingGoogleDriveEnvVars,
+} from "../01-core/env.js";
 import { logger } from "../01-core/logger.js";
 import { AppError } from "../../middleware/error.middleware.js";
 
@@ -24,6 +29,10 @@ let inflightFolderPromise: Promise<string> | null = null;
 
 export function assertGoogleDriveConfigured(): void {
   if (!isGoogleDriveConfigured) {
+    logger.error(
+      { missingEnvVars: missingGoogleDriveEnvVars },
+      "Google Drive private storage is not configured"
+    );
     throw new AppError(
       503,
       "Google Drive private storage is not configured on this server"
@@ -59,8 +68,17 @@ async function fetchFreshAccessToken(): Promise<string> {
 
   if (!response.ok) {
     const errorSnippet = (await response.text().catch(() => "")).slice(0, 300);
+    const isInvalidGrant = errorSnippet.toLowerCase().includes("invalid_grant");
     logger.error(
-      { status: response.status, errorSnippet },
+      {
+        status: response.status,
+        errorSnippet,
+        ...(isInvalidGrant
+          ? {
+              hint: "Refresh token may be expired or revoked; set Google OAuth consent screen to Production or regenerate GOOGLE_DRIVE_REFRESH_TOKEN",
+            }
+          : {}),
+      },
       "Google OAuth rejected Drive refresh token"
     );
     throw new AppError(
