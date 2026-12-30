@@ -99,7 +99,7 @@ export async function finalizePaidStripeSession(
   });
 }
 
-export async function initiateStripeCheckout(
+export async function initiateCheckout(
   buyerId: string,
   buyerEmail: string,
   input: CheckoutInput
@@ -185,14 +185,6 @@ export async function initiateStripeCheckout(
       gatewayCurrency: "USD",
     },
   };
-}
-
-export async function initiateCheckout(
-  buyerId: string,
-  buyerEmail: string,
-  input: CheckoutInput
-) {
-  return initiateStripeCheckout(buyerId, buyerEmail, input);
 }
 
 export async function verifyStripePaymentSession(
