@@ -30,6 +30,8 @@ import {
 } from "../01-schemas/index.js";
 
 const router = Router();
+const PUBLIC_CATALOG_CACHE_CONTROL =
+  "public, max-age=15, stale-while-revalidate=45";
 
 router.get("/", (_req, res) => {
   res.json({
@@ -85,6 +87,7 @@ router.get("/payments/gateways", verifyToken, (_req, res) => {
 
 router.get("/categories", async (_req, res) => {
   const categories = await listActiveCategories();
+  res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
   res.json({ success: true, data: categories });
 });
 
@@ -100,16 +103,19 @@ router.get(
 
 router.get("/products/featured", async (_req, res) => {
   const products = await getFeaturedProducts();
+  res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
   res.json({ success: true, data: products });
 });
 
 router.get("/products/trending", async (_req, res) => {
   const products = await getTrendingProducts(6);
+  res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
   res.json({ success: true, data: products });
 });
 
 router.get("/products/recent", async (_req, res) => {
   const products = await getRecentProducts(6);
+  res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
   res.json({ success: true, data: products });
 });
 
@@ -122,6 +128,7 @@ router.get(
       limit: number;
     };
     const { items, totalCount } = await getProductSearchSuggestions(q, limit);
+    res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
     res.json({
       success: true,
       data: items,
@@ -142,6 +149,7 @@ router.get(
 
 router.get("/creators/featured", async (_req, res) => {
   const creators = await getFeaturedCreators(6);
+  res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
   res.json({ success: true, data: creators });
 });
 
@@ -157,6 +165,7 @@ router.get(
 
 router.get("/reviews/featured", async (_req, res) => {
   const reviews = await getFeaturedReviews(6);
+  res.setHeader("Cache-Control", PUBLIC_CATALOG_CACHE_CONTROL);
   res.json({ success: true, data: reviews });
 });
 
