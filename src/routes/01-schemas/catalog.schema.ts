@@ -47,7 +47,24 @@ export const exploreProductsQuerySchema = z
     }
   );
 
-// fileStorageKey is intentionally excluded from client schemas (always generated server-side by multer)
+// fileStorageKey is intentionally excluded from client schemas (always generated server-side)
+const driveFileIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9_-]{10,128}$/, "Invalid uploaded file identifier");
+
+const directUploadTokenSchema = z.string().trim().min(20).max(2048);
+
+export const initDirectUploadBodySchema = z.object({
+  fileName: z.string().trim().min(1, "File name is required").max(255),
+  fileSize: z.coerce
+    .number()
+    .int("File size must be an integer number of bytes")
+    .min(1, "Uploaded file cannot be empty")
+    .max(50 * 1024 * 1024, "Uploaded file cannot exceed 50 MB"),
+  productId: objectIdSchema.optional(),
+});
+
 export const createProductBodySchema = z
   .object({
     name: z.string().trim().min(3).max(150),
@@ -79,6 +96,8 @@ export const createProductBodySchema = z
         .optional()
     ),
     tags: tagsArraySchema.default([]),
+    uploadToken: directUploadTokenSchema.optional(),
+    uploadedFileId: driveFileIdSchema.optional(),
   })
   .refine(
     (data) =>
@@ -115,4 +134,6 @@ export const updateProductBodySchema = z.object({
       .optional()
   ),
   tags: tagsArraySchema.optional(),
+  uploadToken: directUploadTokenSchema.optional(),
+  uploadedFileId: driveFileIdSchema.optional(),
 });

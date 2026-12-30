@@ -11,6 +11,7 @@ import {
 } from "../../config/02-integrations/googleDrive.js";
 import { logger } from "../../config/01-core/logger.js";
 import { AppError } from "../../middleware/error.middleware.js";
+import { formatDigitalFileSize } from "./fileValidation.js";
 
 const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".zip": "application/zip",
@@ -29,7 +30,7 @@ const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".json": "application/json",
 };
 
-function inferContentType(extOrKey: string): string {
+export function inferContentType(extOrKey: string): string {
   const ext = extOrKey.startsWith(".")
     ? extOrKey.toLowerCase()
     : path.extname(extOrKey).toLowerCase();
@@ -100,10 +101,7 @@ export function deriveUploadedFileMeta(
     .extname(file.originalname)
     .replace(".", "")
     .toUpperCase();
-  const fileSize =
-    file.size >= 1024 * 1024
-      ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
-      : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+  const fileSize = formatDigitalFileSize(file.size);
 
   const fileType = overrides?.fileType?.trim() || derivedType;
 

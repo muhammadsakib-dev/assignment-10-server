@@ -1,11 +1,12 @@
 import { Router } from "express";
 import { verifySeller, verifyToken } from "../../middleware/auth.middleware.js";
+import { AppError } from "../../middleware/error.middleware.js";
 import {
   createRateLimiter,
   keyByUserOrIp,
 } from "../../middleware/rateLimit.middleware.js";
 import {
-  uploadDigitalProductFile,
+  maybeUploadSingleDigitalFile,
   validateUploadedDigitalFile,
 } from "../../middleware/upload.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
@@ -13,6 +14,7 @@ import {
   assertSellerCanEditProduct,
   deletePrivateFile,
   deriveUploadedFileMeta,
+  finalizeDirectDriveUpload,
   updateSellerProduct,
   uploadPrivateDeliverable,
 } from "../../services/index.js";
@@ -43,19 +45,24 @@ router.patch(
     await assertSellerCanEditProduct(req.user!.id, id);
     next();
   },
-  uploadDigitalProductFile.single("file"),
+  maybeUploadSingleDigitalFile,
   validateUploadedDigitalFile,
   validateRequest({ body: updateProductBodySchema }),
   async (req: AuthenticatedRequest, res) => {
     const { id } = res.locals.validatedParams as { id: string };
-    const body = req.body as Omit<UpdateProductInput, "fileStorageKey">;
+    const rawBody = req.body as Omit<UpdateProductInput, "fileStorageKey"> & {
+      uploadToken?: string;
+      uploadedFileId?: string;
+    };
+
+    const { uploadToken, uploadedFileId, ...updateFields } = rawBody;
 
     let uploadedStorageKey: string | undefined;
     let uploadedFileFields: Partial<UpdateProductInput> = {};
 
     if (req.file) {
       const { fileType, fileSize } = deriveUploadedFileMeta(req.file, {
-        fileType: body.fileType,
+        fileType: updateFields.fileType,
       });
       uploadedStorageKey = await uploadPrivateDeliverable(req.file);
       uploadedFileFields = {
@@ -63,12 +70,31 @@ router.patch(
         fileType,
         fileSize,
       };
+    } else if (uploadToken || uploadedFileId) {
+      if (!uploadToken || !uploadedFileId) {
+        throw new AppError(
+          400,
+          "Both uploadToken and uploadedFileId are required for direct file replacement"
+        );
+      }
+      const finalized = await finalizeDirectDriveUpload({
+        sellerId: req.user!.id,
+        uploadToken,
+        uploadedFileId,
+        fileTypeOverride: updateFields.fileType,
+      });
+      uploadedStorageKey = finalized.fileStorageKey;
+      uploadedFileFields = {
+        fileStorageKey: finalized.fileStorageKey,
+        fileType: finalized.fileType,
+        fileSize: finalized.fileSize,
+      };
     }
 
     let updated: Awaited<ReturnType<typeof updateSellerProduct>>;
     try {
       updated = await updateSellerProduct(req.user!.id, id, {
-        ...body,
+        ...updateFields,
         ...uploadedFileFields,
       });
     } catch (err: unknown) {
