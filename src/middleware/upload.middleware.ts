@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { NextFunction, Request, RequestHandler, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import {
   ALLOWED_EXTENSIONS,
@@ -70,18 +70,6 @@ export const uploadDigitalProductFile = multer({
     cb(null, true);
   },
 });
-
-export const maybeUploadSingleDigitalFile: RequestHandler = (
-  req,
-  res,
-  next
-) => {
-  if (req.is("multipart/form-data")) {
-    uploadDigitalProductFile.single("file")(req, res, next);
-    return;
-  }
-  next();
-};
 
 export async function validateUploadedDigitalFile(
   req: Request,

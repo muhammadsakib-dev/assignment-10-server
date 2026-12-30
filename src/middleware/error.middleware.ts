@@ -81,7 +81,7 @@ export function globalErrorHandler(
     statusCode = 400;
     message =
       err.code === "LIMIT_FILE_SIZE"
-        ? "Uploaded file exceeds the maximum allowed size (50MB)"
+        ? "Uploaded file exceeds the maximum allowed size (4 MB)"
         : err.message;
   } else if (err instanceof mongoose.Error.CastError) {
     statusCode = 400;

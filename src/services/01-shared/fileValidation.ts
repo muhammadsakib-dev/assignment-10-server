@@ -38,10 +38,10 @@ export const DANGEROUS_INNER_EXTENSIONS = new Set<string>([
   "htm",
 ]);
 
-export const MAX_DIGITAL_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
+export const MAX_DIGITAL_FILE_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel-safe)
 export const MAGIC_READ_BYTES = 4096;
 export const MAX_SVG_BYTES = 2 * 1024 * 1024; // 2 MB full-file inspection cap
-export const MAX_JSON_BYTES = 5 * 1024 * 1024; // 5 MB full-file JSON parse cap
+export const MAX_JSON_BYTES = 4 * 1024 * 1024; // 4 MB full-file JSON parse cap
 
 export function hasDangerousInnerExtension(filename: string): boolean {
   const baseName = path.basename(filename).toLowerCase();
@@ -142,60 +142,6 @@ export function isValidSafeTextAsset(ext: string, text: string): boolean {
     return hasSvgTag && !UNSAFE_SVG_PATTERN.test(withoutComments);
   }
   return false;
-}
-
-export function validateDeclaredDigitalFileMeta(
-  fileName: string,
-  fileSize: number
-): string {
-  const trimmedName = path.basename(fileName.trim());
-  if (!trimmedName) {
-    throw new AppError(400, "File name is required");
-  }
-
-  const ext = path.extname(trimmedName).toLowerCase();
-  if (!ALLOWED_EXTENSIONS.has(ext)) {
-    throw new AppError(
-      400,
-      `Unsupported file type "${ext}". Allowed formats: ${Array.from(ALLOWED_EXTENSIONS).join(", ")}`
-    );
-  }
-
-  if (hasDangerousInnerExtension(trimmedName)) {
-    throw new AppError(
-      400,
-      "File name contains a disallowed executable or script extension"
-    );
-  }
-
-  if (
-    !Number.isInteger(fileSize) ||
-    fileSize <= 0 ||
-    fileSize > MAX_DIGITAL_FILE_BYTES
-  ) {
-    throw new AppError(
-      400,
-      fileSize <= 0
-        ? "Uploaded file cannot be empty"
-        : "Uploaded file exceeds the maximum allowed size (50 MB)"
-    );
-  }
-
-  if (ext === ".svg" && fileSize > MAX_SVG_BYTES) {
-    throw new AppError(
-      400,
-      ".SVG assets must be 2 MB or smaller (package larger bundles as .zip)"
-    );
-  }
-
-  if (ext === ".json" && fileSize > MAX_JSON_BYTES) {
-    throw new AppError(
-      400,
-      ".JSON assets must be 5 MB or smaller (package larger bundles as .zip)"
-    );
-  }
-
-  return ext;
 }
 
 export function validateDigitalFileBuffer(

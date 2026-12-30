@@ -28,7 +28,9 @@ async function startServer(): Promise<void> {
           ? "configured"
           : "not_configured",
         ai: isGeminiConfigured ? "configured" : "not_configured",
-        googleDrive: isGoogleDriveConfigured ? "configured" : "not_configured",
+        googleDrive: isGoogleDriveConfigured
+          ? "configured"
+          : "gridfs_fallback",
       },
       "PixelMart API server is listening"
     );

@@ -61,7 +61,7 @@ router.get("/health", (_req, res) => {
               ai: isGeminiConfigured ? "configured" : "not_configured",
               googleDrive: isGoogleDriveConfigured
                 ? "configured"
-                : "not_configured",
+                : "gridfs_fallback",
             },
           }
         : {}),
