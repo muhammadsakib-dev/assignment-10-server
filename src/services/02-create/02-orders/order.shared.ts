@@ -15,7 +15,7 @@ import {
   toObjectId,
 } from "../../01-shared/helper.js";
 
-export function generateOrderNumber(): string {
+function generateOrderNumber(): string {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const randomPart = crypto.randomBytes(3).toString("hex").toUpperCase();
   return `PM-${datePart}-${randomPart}`;

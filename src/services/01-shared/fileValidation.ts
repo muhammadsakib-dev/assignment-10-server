@@ -21,7 +21,7 @@ export const ALLOWED_EXTENSIONS = new Set<string>([
   ".json",
 ]);
 
-export const DANGEROUS_INNER_EXTENSIONS = new Set<string>([
+const DANGEROUS_INNER_EXTENSIONS = new Set<string>([
   "exe",
   "bat",
   "cmd",
@@ -62,7 +62,7 @@ function isZipSignature(buffer: Buffer): boolean {
   );
 }
 
-export function matchesBinarySignature(
+function matchesBinarySignature(
   ext: string,
   buffer: Buffer
 ): boolean | null {
@@ -118,7 +118,7 @@ export function matchesBinarySignature(
 const UNSAFE_SVG_PATTERN =
   /<(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet|meta|link|base|animate|set|handler|style)\b|<\/(?:[a-z0-9_-]+:)?script\b|<!doctype\b|<!entity\b|<!\[cdata\[|<\?|&#|javascript\s*:|vbscript\s*:|data\s*:\s*(?:text\/html|image\/svg|application\/)|\burl\s*\(\s*["']?\s*(?!#)|\bon[a-z]+\s*=|(?:[a-z0-9_-]+:)?href\s*=\s*["']?\s*(?!#)/i;
 
-export function isValidSafeTextAsset(ext: string, text: string): boolean {
+function isValidSafeTextAsset(ext: string, text: string): boolean {
   if (text.includes("\0")) return false;
   const cleaned = text.replace(/^\uFEFF/, "").trimStart();
   if (ext === ".json") {

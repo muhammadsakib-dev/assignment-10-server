@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const aiChatHistoryItemSchema = z.object({
+const aiChatHistoryItemSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string().trim().min(1).max(600),
 });

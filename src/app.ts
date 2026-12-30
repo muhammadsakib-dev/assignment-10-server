@@ -11,7 +11,7 @@ import {
 import { createRateLimiter } from "./middleware/rateLimit.middleware.js";
 import { apiRouter } from "./routes/index.js";
 
-export function createApp(): express.Express {
+function createApp(): express.Express {
   const app = express();
 
   app.disable("x-powered-by");

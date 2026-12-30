@@ -14,7 +14,7 @@ export const GOOGLE_DRIVE_UPLOAD_BASE =
 const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const DEFAULT_DRIVE_FOLDER_NAME = "PixelMart Private Vault";
 const DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder";
-export const DRIVE_REQUEST_TIMEOUT_MS = 30_000;
+const DRIVE_REQUEST_TIMEOUT_MS = 30_000;
 const TOKEN_EXPIRY_BUFFER_MS = 60_000;
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;

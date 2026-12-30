@@ -24,7 +24,7 @@ function getSingleHeader(req: Request, name: string): string {
   return "";
 }
 
-export function resolveTrustedClientIp(req: Request): string {
+function resolveTrustedClientIp(req: Request): string {
   const forwardedIp = getSingleHeader(req, "x-pixelmart-client-ip");
   const timestampRaw = getSingleHeader(req, "x-pixelmart-client-ts");
   const providedSig = getSingleHeader(req, "x-pixelmart-client-sig");

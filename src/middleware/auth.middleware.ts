@@ -77,7 +77,7 @@ export async function verifyToken(
   next();
 }
 
-export function verifyRole(...allowedRoles: UserRole[]) {
+function verifyRole(...allowedRoles: UserRole[]) {
   return (
     req: AuthenticatedRequest,
     _res: Response,
