@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Response } from "express";
-import mongoose from "mongoose";
 import { isGoogleDriveConfigured } from "../../config/01-core/env.js";
 import { logger } from "../../config/01-core/logger.js";
 import {
@@ -11,11 +10,14 @@ import {
   parseGoogleDriveStorageKey,
   uploadGoogleDriveFile,
 } from "../../config/02-integrations/googleDrive.js";
+import {
+  deleteGridFsFile,
+  openGridFsDownloadStream,
+  parseGridFsStorageKey,
+  uploadGridFsFile,
+} from "../../config/02-integrations/gridFsStorage.js";
 import { AppError } from "../../middleware/error.middleware.js";
 import { formatDigitalFileSize } from "./fileValidation.js";
-
-const PRIVATE_GRIDFS_BUCKET = "private_assets";
-const SAFE_GRIDFS_KEY_PATTERN = /^gridfs\/([a-zA-Z0-9._-]{5,140})$/;
 
 const EXTENSION_CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".zip": "application/zip",
@@ -73,64 +75,6 @@ function applyPrivateDownloadHeaders(
     "Content-Disposition",
     `attachment; filename="${safeDownloadName}"`
   );
-}
-
-function getPrivateAssetsBucket(): mongoose.mongo.GridFSBucket {
-  const db = mongoose.connection.db;
-  if (!db) {
-    throw new AppError(
-      503,
-      "Private asset storage is temporarily unavailable. Please try again."
-    );
-  }
-  return new mongoose.mongo.GridFSBucket(db, {
-    bucketName: PRIVATE_GRIDFS_BUCKET,
-  });
-}
-
-function buildGridFsStorageKey(filename: string): string {
-  const safeName = path.basename(filename).trim();
-  const key = `gridfs/${safeName}`;
-  if (!SAFE_GRIDFS_KEY_PATTERN.test(key) || safeName.includes("..")) {
-    throw new AppError(500, "Invalid private asset storage identifier");
-  }
-  return key;
-}
-
-function parseGridFsStorageKey(rawKey: string): string | null {
-  const trimmed = rawKey.trim();
-  if (trimmed.includes("..")) {
-    return null;
-  }
-  const match = SAFE_GRIDFS_KEY_PATTERN.exec(trimmed);
-  return match?.[1] ?? null;
-}
-
-async function persistPrivateFileToGridFs(
-  safeFilename: string,
-  localFilePath: string,
-  contentType: string
-): Promise<string> {
-  const bucket = getPrivateAssetsBucket();
-  const existingFiles = await bucket.find({ filename: safeFilename }).toArray();
-  for (const existing of existingFiles) {
-    await bucket.delete(existing._id).catch(() => undefined);
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    const readStream = fs.createReadStream(localFilePath);
-    const uploadStream = bucket.openUploadStream(safeFilename, {
-      metadata: { contentType },
-    });
-
-    readStream.once("error", reject);
-    uploadStream.once("error", reject);
-    uploadStream.once("finish", () => resolve());
-
-    readStream.pipe(uploadStream);
-  });
-
-  return buildGridFsStorageKey(safeFilename);
 }
 
 function buildSeededDeliverableFallback(params: {
@@ -204,11 +148,7 @@ export async function uploadPrivateDeliverable(
       }
     }
 
-    return await persistPrivateFileToGridFs(
-      safeFilename,
-      file.path,
-      contentType
-    );
+    return await uploadGridFsFile(safeFilename, file.path, contentType);
   } finally {
     await fs.promises.unlink(file.path).catch(() => undefined);
   }
@@ -223,24 +163,7 @@ export async function deletePrivateFile(fileStorageKey: string): Promise<void> {
 
   const gridFilename = parseGridFsStorageKey(fileStorageKey);
   if (gridFilename) {
-    try {
-      const db = mongoose.connection.db;
-      if (!db) return;
-      const bucket = new mongoose.mongo.GridFSBucket(db, {
-        bucketName: PRIVATE_GRIDFS_BUCKET,
-      });
-      const existingFiles = await bucket
-        .find({ filename: gridFilename })
-        .toArray();
-      for (const existing of existingFiles) {
-        await bucket.delete(existing._id).catch(() => undefined);
-      }
-    } catch (err: unknown) {
-      logger.warn(
-        { err },
-        "Non-fatal MongoDB GridFS private asset cleanup miss"
-      );
-    }
+    await deleteGridFsFile(gridFilename);
   }
 }
 
@@ -277,15 +200,8 @@ export async function streamAuthorizedPrivateFile(
   // Storage Engine 1: MongoDB GridFS private_assets bucket
   const gridFilename = parseGridFsStorageKey(params.fileStorageKey);
   if (gridFilename) {
-    const bucket = getPrivateAssetsBucket();
-    const matches = await bucket
-      .find({ filename: gridFilename })
-      .sort({ uploadDate: -1 })
-      .limit(1)
-      .toArray();
-    const gridFile = matches[0];
-
-    if (!gridFile) {
+    const gridObj = await openGridFsDownloadStream(gridFilename);
+    if (!gridObj) {
       throw new AppError(
         404,
         "Digital asset file could not be found in private storage"
@@ -293,6 +209,7 @@ export async function streamAuthorizedPrivateFile(
     }
 
     if (res.destroyed || res.closed) {
+      gridObj.stream.destroy();
       return;
     }
 
@@ -301,26 +218,22 @@ export async function streamAuthorizedPrivateFile(
     }
 
     if (res.destroyed || res.closed) {
+      gridObj.stream.destroy();
       return;
     }
-
-    const rawMetaContentType =
-      typeof gridFile.metadata?.contentType === "string"
-        ? gridFile.metadata.contentType
-        : undefined;
 
     applyPrivateDownloadHeaders(res, safeDownloadName);
     res.setHeader(
       "Content-Type",
       resolveSafeDownloadContentType(
         path.extname(gridFilename),
-        rawMetaContentType
+        gridObj.contentType
       )
     );
-    res.setHeader("Content-Length", String(gridFile.length));
+    res.setHeader("Content-Length", String(gridObj.contentLength));
 
     await new Promise<void>((resolve, reject) => {
-      const downloadStream = bucket.openDownloadStream(gridFile._id);
+      const downloadStream = gridObj.stream;
       downloadStream.once("error", (err) => {
         if (!res.headersSent) {
           reject(err);

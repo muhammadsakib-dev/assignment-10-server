@@ -148,7 +148,7 @@ server/
 └── src/
     ├── config/
     │   ├── 01-core/                # env.ts, db.ts, logger.ts
-    │   └── 02-integrations/        # stripe.ts, googleDrive.ts
+    │   └── 02-integrations/        # stripe.ts, googleDrive.ts, gridFsStorage.ts
     ├── middleware/                 # auth, validate, rateLimit, upload, error + barrel
     ├── models/                     # user, category, product, order, payment, review
     ├── routes/

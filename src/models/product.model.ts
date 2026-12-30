@@ -35,8 +35,8 @@ const productSchema = new Schema<IProduct>(
     },
     thumbnail: { type: String, required: true, trim: true },
     previewImages: { type: [String], default: [] },
-    // Hidden by default so private Google Drive file keys never leak in public queries;
-    // unset when Admin rejects an unsold product and deletes its deliverable from Google Drive.
+    // Hidden by default so private storage file keys never leak in public queries;
+    // unset when Admin rejects an unsold product and deletes its deliverable from private storage.
     fileStorageKey: {
       type: String,
       required: false,
