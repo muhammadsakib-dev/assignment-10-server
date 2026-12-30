@@ -19,7 +19,7 @@ const remoteJwks = createRemoteJWKSet(jwksUrl);
 const ASYMMETRIC_JWT_ALGS = ["EdDSA", "ES256", "RS256"];
 const JWT_AUDIENCE = "pixelmart-api";
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const MONGO_JWKS_CACHE_TTL_MS = 60_000;
+const MONGO_JWKS_CACHE_TTL_MS = 5 * 60_000;
 const JWKS_GRACE_PERIOD_MS = 2_592_000 * 1000; // 30 days (matches Better Auth default)
 
 type BetterAuthJwkDoc = {
@@ -232,24 +232,35 @@ async function verifyJwtWithMongoJwks(token: string): Promise<VerifiedIdentity> 
 }
 
 export async function verifyJwtToken(token: string): Promise<VerifiedIdentity> {
+  // Fast path: verify locally using shared MongoDB "jwks" keys (in-memory cached, 0 cross-service HTTP latency)
   try {
-    const { payload } = await jwtVerify(token, remoteJwks, {
-      issuer: normalizedAuthUrl,
-      audience: JWT_AUDIENCE,
-      algorithms: ASYMMETRIC_JWT_ALGS,
-    });
-    return extractIdentityFromPayload(payload);
-  } catch (jwksError: unknown) {
-    if (jwksError instanceof joseErrors.JWTExpired) {
+    return await verifyJwtWithMongoJwks(token);
+  } catch (localErr: unknown) {
+    if (localErr instanceof joseErrors.JWTExpired) {
       throw new AppError(401, "Authentication token has expired");
     }
 
-    // Resilient fallback against Better Auth's shared MongoDB "jwks" collection
-    // (strictly asymmetric verification only — never falls back to symmetric HS256).
+    // Invalidate local cache once in case Better Auth rotated keys, then retry local or remote JWKS
+    if (mongoJwksCache) {
+      mongoJwksCache = null;
+      try {
+        return await verifyJwtWithMongoJwks(token);
+      } catch (retryErr: unknown) {
+        if (retryErr instanceof joseErrors.JWTExpired) {
+          throw new AppError(401, "Authentication token has expired");
+        }
+      }
+    }
+
     try {
-      return await verifyJwtWithMongoJwks(token);
-    } catch (mongoJwksError: unknown) {
-      if (mongoJwksError instanceof joseErrors.JWTExpired) {
+      const { payload } = await jwtVerify(token, remoteJwks, {
+        issuer: normalizedAuthUrl,
+        audience: JWT_AUDIENCE,
+        algorithms: ASYMMETRIC_JWT_ALGS,
+      });
+      return extractIdentityFromPayload(payload);
+    } catch (remoteErr: unknown) {
+      if (remoteErr instanceof joseErrors.JWTExpired) {
         throw new AppError(401, "Authentication token has expired");
       }
       throw new AppError(401, "Invalid authentication token");
