@@ -112,7 +112,7 @@ export async function adminUpdateProductStatus(
       $set: updateFields,
       ...(Object.keys(unsetFields).length > 0 ? { $unset: unsetFields } : {}),
     },
-    { new: true, runValidators: true }
+    { returnDocument: "after", runValidators: true }
   )
     .select(
       "-fileStorageKey -pendingFileStorageKey -pendingFileType -pendingFileSize"
@@ -150,7 +150,7 @@ export async function adminUpdateCategory(
   const updated = await CategoryModel.findByIdAndUpdate(
     toObjectId(categoryId, "categoryId"),
     { $set: updates },
-    { new: true, runValidators: true }
+    { returnDocument: "after", runValidators: true }
   ).lean();
 
   if (!updated) {

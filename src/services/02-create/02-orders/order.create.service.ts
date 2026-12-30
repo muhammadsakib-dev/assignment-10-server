@@ -11,7 +11,6 @@ import {
   finalizePaidOrderAtomic,
   prepareAndCreatePendingOrder,
 } from "./order.shared.js";
-import { initiateSslcommerzCheckout } from "./sslcommerz.create.service.js";
 
 function getSafeStripeProductImages(thumbnail: string): string[] {
   const trimmed = thumbnail.trim();
@@ -191,12 +190,8 @@ export async function initiateStripeCheckout(
 export async function initiateCheckout(
   buyerId: string,
   buyerEmail: string,
-  buyerName: string,
   input: CheckoutInput
 ) {
-  if (input.gateway === "sslcommerz") {
-    return initiateSslcommerzCheckout(buyerId, buyerEmail, buyerName, input);
-  }
   return initiateStripeCheckout(buyerId, buyerEmail, input);
 }
 

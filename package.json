@@ -11,7 +11,9 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "seed": "tsx src/seed.ts"
+    "seed": "tsx src/seed.ts",
+    "seed:admin": "tsx src/seed/seedAdmin.ts",
+    "seed:demo": "tsx src/seed/seedDemo.ts"
   },
   "dependencies": {
     "@google/genai": "^3.10.0",

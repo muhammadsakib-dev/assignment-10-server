@@ -64,7 +64,6 @@ router.post(
     const session = await initiateCheckout(
       req.user!.id,
       req.user!.email,
-      req.user!.name,
       body
     );
     res.status(201).json({

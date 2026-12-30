@@ -149,7 +149,7 @@ export async function downloadGoogleDriveFile(
     return null;
   }
 
-  if (!response.ok || !response.body) {
+  if (!response.ok) {
     const errorSnippet = (await response.text().catch(() => "")).slice(0, 300);
     logger.error(
       { status: response.status, fileId, errorSnippet },
@@ -161,8 +161,16 @@ export async function downloadGoogleDriveFile(
     );
   }
 
+  const body: NonNullable<globalThis.Response["body"]> =
+    response.body ??
+    new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        controller.close();
+      },
+    });
+
   return {
-    body: response.body,
+    body,
     contentType: response.headers.get("content-type") ?? undefined,
     contentLength: response.headers.get("content-length") ?? undefined,
   };

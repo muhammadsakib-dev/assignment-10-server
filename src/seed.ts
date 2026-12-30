@@ -12,7 +12,7 @@ async function runSeed(): Promise<void> {
     const promoted = await UserModel.findOneAndUpdate(
       { email },
       { $set: { role: "admin", accountStatus: "active" } },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (promoted) {

@@ -6,10 +6,8 @@ import {
   isGeminiConfigured,
   isGoogleDriveConfigured,
   isServerlessRuntime,
-  isSslcommerzConfigured,
   isStripeConfigured,
   isStripeWebhookConfigured,
-  sslcommerzMode,
   stripeMode,
 } from "./config/01-core/env.js";
 import { logger } from "./config/01-core/logger.js";
@@ -28,9 +26,6 @@ async function startServer(): Promise<void> {
         stripe: isStripeConfigured ? `configured (${stripeMode})` : "not_configured",
         stripeWebhook: isStripeWebhookConfigured
           ? "configured"
-          : "not_configured",
-        sslcommerz: isSslcommerzConfigured
-          ? `configured (${sslcommerzMode})`
           : "not_configured",
         ai: isGeminiConfigured ? "configured" : "not_configured",
         googleDrive: isGoogleDriveConfigured ? "configured" : "not_configured",

@@ -2,7 +2,7 @@ import type { Types } from "mongoose";
 
 export type PaymentStatus = "pending" | "paid" | "failed" | "cancelled";
 export type OrderStatus = "pending" | "completed" | "cancelled";
-export type PaymentGateway = "stripe" | "sslcommerz";
+export type PaymentGateway = "stripe";
 
 export interface IOrderItem {
   productId: Types.ObjectId;

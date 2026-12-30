@@ -8,25 +8,6 @@ const DEV_CLIENT_URL = "http://localhost:3000";
 const emptyToUndefined = (val: unknown): unknown =>
   typeof val === "string" && val.trim() === "" ? undefined : val;
 
-const parseBooleanEnv = (val: unknown): unknown => {
-  if (typeof val === "boolean") return val;
-  if (typeof val === "string") {
-    const normalized = val.trim().toLowerCase();
-    if (normalized === "true" || normalized === "1" || normalized === "yes") {
-      return true;
-    }
-    if (
-      normalized === "false" ||
-      normalized === "0" ||
-      normalized === "no" ||
-      normalized === ""
-    ) {
-      return false;
-    }
-  }
-  return val;
-};
-
 const isPlaceholderValue = (val: string): boolean => {
   const trimmed = val.trim();
   const lower = trimmed.toLowerCase();
@@ -130,22 +111,6 @@ const rawEnvSchema = z.object({
           isPlaceholderValue(val) || stripeWebhookSecretPattern.test(val),
         "STRIPE_WEBHOOK_SECRET must start with whsec_"
       )
-  ),
-  SSLCOMMERZ_STORE_ID: z.preprocess(
-    emptyToUndefined,
-    z.string().trim().default("")
-  ),
-  SSLCOMMERZ_STORE_PASSWORD: z.preprocess(
-    emptyToUndefined,
-    z.string().trim().default("")
-  ),
-  SSLCOMMERZ_IS_LIVE: z.preprocess(parseBooleanEnv, z.boolean().default(false)),
-  SSLCOMMERZ_USD_TO_BDT_RATE: z.preprocess(
-    emptyToUndefined,
-    z.coerce
-      .number()
-      .positive("SSLCOMMERZ_USD_TO_BDT_RATE must be a positive number")
-      .default(120)
   ),
   GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().default("")),
   AI_MODEL: z.preprocess(
@@ -256,7 +221,6 @@ export const env = {
   SERVER_URL: resolvedServerUrl,
   BETTER_AUTH_URL: primaryClientOrigin,
   PAYMENT_SUCCESS_URL: `${primaryClientOrigin}/payment/success`,
-  PAYMENT_FAIL_URL: `${primaryClientOrigin}/payment/failed`,
   PAYMENT_CANCEL_URL: `${primaryClientOrigin}/payment/cancelled`,
 };
 
@@ -269,15 +233,6 @@ export const stripeMode: "test" | "live" | "unconfigured" = !isStripeConfigured
   : env.STRIPE_SECRET_KEY.includes("_live_")
     ? "live"
     : "test";
-export const isSslcommerzConfigured =
-  !isPlaceholderValue(env.SSLCOMMERZ_STORE_ID) &&
-  !isPlaceholderValue(env.SSLCOMMERZ_STORE_PASSWORD);
-export const sslcommerzMode: "live" | "sandbox" | "unconfigured" =
-  !isSslcommerzConfigured
-    ? "unconfigured"
-    : env.SSLCOMMERZ_IS_LIVE
-      ? "live"
-      : "sandbox";
 export const isGeminiConfigured = !isPlaceholderValue(env.GEMINI_API_KEY);
 export const isGoogleDriveConfigured =
   !isPlaceholderValue(env.GOOGLE_DRIVE_CLIENT_ID) &&

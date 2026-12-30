@@ -13,7 +13,7 @@ export const checkoutBodySchema = z.object({
     )
     .min(1, "At least one product is required for checkout")
     .max(20),
-  gateway: z.enum(["stripe", "sslcommerz"]).default("stripe"),
+  gateway: z.enum(["stripe"]).default("stripe"),
 });
 
 export const orderNumberParamSchema = z.object({

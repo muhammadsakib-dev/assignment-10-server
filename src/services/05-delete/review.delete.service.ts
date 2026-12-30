@@ -37,7 +37,7 @@ export async function adminRemoveReview(
         moderationReason: reason,
       },
     },
-    { new: true }
+    { returnDocument: "after" }
   );
 
   if (!review) {

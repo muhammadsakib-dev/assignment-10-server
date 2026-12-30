@@ -165,7 +165,7 @@ export async function finalizePaidOrderAtomic(params: {
         paidAt: new Date(),
       },
     },
-    { new: true }
+    { returnDocument: "after" }
   );
 
   if (!updatedOrder) {
@@ -210,7 +210,7 @@ export async function finalizePaidOrderAtomic(params: {
         gatewaySummary: params.gatewaySummary,
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: "after" }
   );
 
   await Promise.all(

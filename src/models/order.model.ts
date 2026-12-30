@@ -58,7 +58,7 @@ const orderSchema = new Schema<IOrder>(
     },
     paymentGateway: {
       type: String,
-      enum: ["stripe", "sslcommerz"],
+      enum: ["stripe"],
       default: "stripe",
     },
     gatewayAmount: { type: Number, min: 0 },

@@ -26,7 +26,7 @@ export async function updateOwnProfile(
   const updated = await UserModel.findByIdAndUpdate(
     toObjectId(userId, "userId"),
     { $set: allowedUpdates },
-    { new: true, runValidators: true }
+    { returnDocument: "after", runValidators: true }
   )
     .select(SAFE_USER_FIELDS)
     .lean();
@@ -129,7 +129,7 @@ export async function adminChangeUserRole(
   const updated = await UserModel.findByIdAndUpdate(
     targetObjectId,
     { $set: { role: newRole } },
-    { new: true, runValidators: true }
+    { returnDocument: "after", runValidators: true }
   )
     .select(SAFE_USER_FIELDS)
     .lean();
@@ -172,7 +172,7 @@ export async function adminChangeUserStatus(
   const updated = await UserModel.findByIdAndUpdate(
     targetObjectId,
     { $set: { accountStatus: newStatus } },
-    { new: true, runValidators: true }
+    { returnDocument: "after", runValidators: true }
   )
     .select(SAFE_USER_FIELDS)
     .lean();

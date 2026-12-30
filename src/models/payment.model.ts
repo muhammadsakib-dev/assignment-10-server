@@ -25,7 +25,7 @@ const paymentSchema = new Schema<IPayment>(
     },
     gateway: {
       type: String,
-      enum: ["stripe", "sslcommerz"],
+      enum: ["stripe"],
       default: "stripe",
       required: true,
     },

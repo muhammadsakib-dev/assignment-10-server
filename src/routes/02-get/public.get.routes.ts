@@ -4,13 +4,10 @@ import {
   env,
   isGeminiConfigured,
   isGoogleDriveConfigured,
-  isSslcommerzConfigured,
   isStripeConfigured,
-  sslcommerzMode,
   stripeMode,
 } from "../../config/01-core/env.js";
 import { verifyToken } from "../../middleware/auth.middleware.js";
-import { createRateLimiter } from "../../middleware/rateLimit.middleware.js";
 import { validateRequest } from "../../middleware/validate.middleware.js";
 import {
   exploreApprovedProducts,
@@ -22,9 +19,6 @@ import {
   getPublicProductById,
   getRecentProducts,
   getTrendingProducts,
-  handleSslcommerzCancelCallback,
-  handleSslcommerzFailCallback,
-  handleSslcommerzSuccessCallback,
   listActiveCategories,
 } from "../../services/index.js";
 import { buildPaginationMeta } from "../../services/01-shared/helper.js";
@@ -36,12 +30,6 @@ import {
 } from "../01-schemas/index.js";
 
 const router = Router();
-
-const gatewayCallbackRateLimiter = createRateLimiter({
-  windowMs: 60_000,
-  maxRequests: 40,
-  message: "Too many payment callback requests. Please try again shortly.",
-});
 
 router.get("/", (_req, res) => {
   res.json({
@@ -70,9 +58,6 @@ router.get("/health", (_req, res) => {
               stripe: isStripeConfigured
                 ? `configured (${stripeMode})`
                 : "not_configured",
-              sslcommerz: isSslcommerzConfigured
-                ? `configured (${sslcommerzMode})`
-                : "not_configured",
               ai: isGeminiConfigured ? "configured" : "not_configured",
               googleDrive: isGoogleDriveConfigured
                 ? "configured"
@@ -94,54 +79,9 @@ router.get("/payments/gateways", verifyToken, (_req, res) => {
         mode: stripeMode,
         currency: "USD",
       },
-      sslcommerz: {
-        enabled: isSslcommerzConfigured,
-        mode: sslcommerzMode,
-        currency: "BDT",
-        usdToBdtRate: env.SSLCOMMERZ_USD_TO_BDT_RATE,
-      },
     },
   });
 });
-
-router.get(
-  "/payments/sslcommerz/success",
-  gatewayCallbackRateLimiter,
-  async (req, res) => {
-    const { redirectUrl } = await handleSslcommerzSuccessCallback(
-      req.query as Record<string, unknown>
-    );
-    res.redirect(303, redirectUrl);
-  }
-);
-
-router.get(
-  "/payments/sslcommerz/fail",
-  gatewayCallbackRateLimiter,
-  async (req, res) => {
-    const cbToken =
-      typeof req.query.cb_token === "string" ? req.query.cb_token : "";
-    const { redirectUrl } = await handleSslcommerzFailCallback(
-      req.query as Record<string, unknown>,
-      cbToken
-    );
-    res.redirect(303, redirectUrl);
-  }
-);
-
-router.get(
-  "/payments/sslcommerz/cancel",
-  gatewayCallbackRateLimiter,
-  async (req, res) => {
-    const cbToken =
-      typeof req.query.cb_token === "string" ? req.query.cb_token : "";
-    const { redirectUrl } = await handleSslcommerzCancelCallback(
-      req.query as Record<string, unknown>,
-      cbToken
-    );
-    res.redirect(303, redirectUrl);
-  }
-);
 
 router.get("/categories", async (_req, res) => {
   const categories = await listActiveCategories();

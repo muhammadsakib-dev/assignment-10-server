@@ -18,7 +18,6 @@ export function createApp(): express.Express {
   app.set("trust proxy", 1);
 
   // Explicit CORS allow-list with credentials support (never wildcard with credentials).
-  // SSLCommerz browser form-POST callbacks arrive directly from gateway origins.
   const corsMiddleware = cors({
     origin(origin, callback) {
       if (!origin || ALLOWED_ORIGINS.includes(origin)) {
@@ -33,10 +32,7 @@ export function createApp(): express.Express {
   });
   app.use((req, res, next) => {
     const lowerPath = req.path.toLowerCase();
-    if (
-      lowerPath.startsWith("/api/payments/sslcommerz/") ||
-      lowerPath === "/api/payments/stripe/webhook"
-    ) {
+    if (lowerPath === "/api/payments/stripe/webhook") {
       next();
       return;
     }
@@ -70,12 +66,6 @@ export function createApp(): express.Express {
   app.use(
     "/api/payments/stripe/webhook",
     express.raw({ type: "application/json", limit: "256kb" })
-  );
-
-  // Scoped urlencoded parser exclusively for SSLCommerz form-POST callbacks
-  app.use(
-    "/api/payments/sslcommerz",
-    express.urlencoded({ extended: false, limit: "64kb" })
   );
 
   // JSON-only body parsing for all standard API routes (preserve raw Buffer on Stripe webhook)
