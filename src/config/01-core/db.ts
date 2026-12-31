@@ -42,8 +42,12 @@ export async function connectDatabase(): Promise<void> {
     pendingConnection = mongoose
       .connect(env.MONGODB_URI, {
         ...(fallbackDbName ? { dbName: fallbackDbName } : {}),
-        maxPoolSize: 10,
-        serverSelectionTimeoutMS: 10000,
+        maxPoolSize: 5,
+        minPoolSize: 0,
+        maxIdleTimeMS: 20_000,
+        connectTimeoutMS: 10_000,
+        socketTimeoutMS: 20_000,
+        serverSelectionTimeoutMS: 10_000,
       })
       .then((conn) => {
         logger.info({ database: conn.connection.name }, "Connected to MongoDB");
